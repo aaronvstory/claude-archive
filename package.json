@@ -1,0 +1,21 @@
+{
+  "name": "claude-archive",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A polished, local viewer for Claude account exports \u2014 browse, fuzzy-search, read and export conversations, projects, artifacts and memories.",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "web": "node --experimental-sqlite server.mjs --open",
+    "serve": "node --experimental-sqlite server.mjs",
+    "import": "node --experimental-sqlite import.mjs",
+    "build": "node --experimental-sqlite import.mjs data --name \"Archive\""
+  },
+  "devDependencies": {
+    "electron": "^33.0.0"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}

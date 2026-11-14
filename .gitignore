@@ -1,0 +1,7 @@
+node_modules/
+libraries/
+uploads/
+data/
+*.zip
+manifest-*.json
+.DS_Store

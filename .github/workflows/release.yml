@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch Node runtimes
+        env:
+          NODE_VERSION: 24.22.3
+        run: |
+          set -euo pipefail
+          base="https://nodejs.org/dist/v${NODE_VERSION}"
+          curl -fsSLO "${base}/node-v${NODE_VERSION}-win-x64.zip"
+          curl -fsSLO "${base}/node-v${NODE_VERSION}-darwin-arm64.tar.gz"
+          curl -fsSLO "${base}/node-v${NODE_VERSION}-darwin-x64.tar.gz"
+          mkdir -p runtimes
+          unzip -j -o "node-v${NODE_VERSION}-win-x64.zip" "node-v${NODE_VERSION}-win-x64/node.exe" "node-v${NODE_VERSION}-win-x64/LICENSE" -d runtimes/win
+          tar -xzf "node-v${NODE_VERSION}-darwin-arm64.tar.gz" -C runtimes/ --strip-components=1 "node-v${NODE_VERSION}-darwin-arm64/bin/node" "node-v${NODE_VERSION}-darwin-arm64/LICENSE"
+          mv runtimes/bin/node runtimes/node-arm64
+          mv runtimes/LICENSE runtimes/LICENSE-node-arm64
+          tar -xzf "node-v${NODE_VERSION}-darwin-x64.tar.gz" -C runtimes/ --strip-components=1 "node-v${NODE_VERSION}-darwin-x64/bin/node" "node-v${NODE_VERSION}-darwin-x64/LICENSE"
+          mv runtimes/bin/node runtimes/node-x64
+          mv runtimes/LICENSE runtimes/LICENSE-node-x64
+
+      - name: Build Windows package
+        run: |
+          set -euo pipefail
+          mkdir -p dist pkg-win/runtime
+          cp -R app lib electron server.mjs import.mjs package.json README.md README-WINDOWS.txt README-MACOS.txt LICENSE run.bat "Start Claude Archive.bat" pkg-win/
+          cp runtimes/win/node.exe pkg-win/runtime/node.exe
+          cp runtimes/win/LICENSE pkg-win/runtime/LICENSE
+          (cd pkg-win && zip -qr ../dist/Claude-Archive-Windows-x64.zip .)
+
+      - name: Build macOS package
+        run: |
+          set -euo pipefail
+          mkdir -p pkg-mac/runtime
+          cp -R app lib electron server.mjs import.mjs package.json README.md README-WINDOWS.txt README-MACOS.txt LICENSE run.command "Start Claude Archive.command" run.sh run.bat pkg-mac/
+          cp runtimes/node-arm64 pkg-mac/runtime/node-arm64
+          cp runtimes/node-x64 pkg-mac/runtime/node-x64
+          cp runtimes/LICENSE-node-arm64 pkg-mac/runtime/LICENSE-node-arm64
+          cp runtimes/LICENSE-node-x64 pkg-mac/runtime/LICENSE-node-x64
+          chmod +x pkg-mac/runtime/node-arm64 pkg-mac/runtime/node-x64 \
+            pkg-mac/run.command "pkg-mac/Start Claude Archive.command"
+          (cd pkg-mac && zip -qr ../dist/Claude-Archive-macOS-universal.zip .)
+
+      - name: Build source package
+        run: |
+          set -euo pipefail
+          zip -qr dist/Claude-Archive-source.zip app lib electron server.mjs import.mjs \
+            package.json README.md README-WINDOWS.txt README-MACOS.txt run.command "Start Claude Archive.command" \
+            run.sh run.bat LICENSE .gitignore
+
+      - name: Upload release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true
