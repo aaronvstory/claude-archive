@@ -1,8 +1,8 @@
-import { S } from '../state.js?v=20261114e';
-import { getAccount } from '../api.js?v=20261114e';
-import { icon } from '../icons.js?v=20261114e';
-import { esc, fmtNum, fmtDate, fmtDateTime, fmtBytes, downloadBlob, plural } from '../util.js?v=20261114e';
-import { toast } from '../ui.js?v=20261114e';
+import { S } from '../state.js?v=20261212a';
+import { getAccount } from '../api.js?v=20261212a';
+import { icon } from '../icons.js?v=20261212a';
+import { esc, fmtNum, fmtDate, fmtDateTime, fmtBytes, downloadBlob, plural } from '../util.js?v=20261212a';
+import { toast } from '../ui.js?v=20261212a';
 
 export async function renderAccount(ctx) {
   const { view } = ctx;

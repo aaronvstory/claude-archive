@@ -1,18 +1,19 @@
-import { S, bootstrap, loadLibrary, currentLibrary, setTheme, persistCollapsed } from './state.js?v=20261114e';
-import { icon } from './icons.js?v=20261114e';
+import { S, bootstrap, loadLibrary, currentLibrary, setTheme, persistCollapsed } from './state.js?v=20261212a';
+import { deleteLibrary, revealLibrary } from './api.js?v=20261212a';
+import { icon } from './icons.js?v=20261212a';
 import {
-  $, esc, fmtNum, parseRoute, navigate, modKey, isMac,
-} from './util.js?v=20261114e';
-import { renderSelectionBar, openPalette, toast } from './ui.js?v=20261114e';
+  $, esc, fmtNum, fmtBytes, parseRoute, navigate, modKey, isMac,
+} from './util.js?v=20261212a';
+import { renderSelectionBar, openPalette, toast, confirmModal } from './ui.js?v=20261212a';
 
-import { renderOverview } from './views/overview.js?v=20261114e';
-import { renderChats, renderReader } from './views/chats.js?v=20261114e';
-import { renderSearch } from './views/search.js?v=20261114e';
-import { renderProjects, renderProject } from './views/projects.js?v=20261114e';
-import { renderArtifacts, renderArtifact } from './views/artifacts.js?v=20261114e';
-import { renderMemories } from './views/memories.js?v=20261114e';
-import { renderAccount } from './views/account.js?v=20261114e';
-import { renderImport } from './views/import.js?v=20261114e';
+import { renderOverview } from './views/overview.js?v=20261212a';
+import { renderChats, renderReader } from './views/chats.js?v=20261212a';
+import { renderSearch } from './views/search.js?v=20261212a';
+import { renderProjects, renderProject } from './views/projects.js?v=20261212a';
+import { renderArtifacts, renderArtifact } from './views/artifacts.js?v=20261212a';
+import { renderMemories } from './views/memories.js?v=20261212a';
+import { renderAccount } from './views/account.js?v=20261212a';
+import { renderImport } from './views/import.js?v=20261212a';
 
 const NAV = [
   { group: 'Library', items: [
@@ -39,17 +40,33 @@ export function activeNav(route) {
 export function renderSidebar(route = parseRoute()) {
   const side = $('#sidebar');
   const lib = currentLibrary();
+  const libs = S.boot?.libraries || [];
   const active = activeNav(route);
   const name = S.meta?.library?.name || 'Claude Archive';
   const account = S.meta?.account;
+  const appVer = window.claudeArchive?.version ? `v${window.claudeArchive.version}` : 'v2';
+  const switcherSub = !lib
+    ? 'Import an export'
+    : libs.length > 1
+      ? `${fmtNum(lib.counts.chats)} ${lib.counts.chats === 1 ? 'chat' : 'chats'} · ${libs.length} archives`
+      : `${fmtNum(lib.counts.chats)} ${lib.counts.chats === 1 ? 'conversation' : 'conversations'}`;
+
   side.innerHTML = `
     <div class="brand">
       <div class="brand-mark">${icon('archive', 17)}</div>
       <div class="brand-copy">
         <div class="brand-name">Claude Archive</div>
-        <div class="brand-sub">${esc(lib ? name : 'Local viewer')}</div>
+        <div class="brand-sub">${window.claudeArchive?.isDesktop ? 'Desktop' : 'Local viewer'}</div>
       </div>
     </div>
+    <button class="archive-switcher" id="library-pill" type="button" title="Switch or manage archives">
+      <span class="dot ${lib ? '' : 'empty'}"></span>
+      <span class="as-main">
+        <span class="as-name">${esc(lib ? name : 'No archive loaded')}</span>
+        <span class="as-sub">${esc(switcherSub)}</span>
+      </span>
+      ${icon('down', 12)}
+    </button>
     <nav class="nav">
       ${NAV.map((g) => `
         <div class="nav-group">
@@ -64,10 +81,6 @@ export function renderSidebar(route = parseRoute()) {
         </div>`).join('')}
     </nav>
     <div class="sidebar-foot">
-      <button class="library-pill" id="library-pill" title="Switch or import a library">
-        <span class="dot"></span><span>${esc(lib ? name : 'No library loaded')}</span>
-        ${icon('down', 12)}
-      </button>
       <div class="sidebar-row">
         <button class="icon-btn" id="theme-toggle" title="Toggle theme" aria-label="Toggle theme">
           ${icon(S.theme === 'dark' ? 'sun' : 'moon', 15)}
@@ -75,7 +88,7 @@ export function renderSidebar(route = parseRoute()) {
         <button class="icon-btn" id="collapse-btn" title="Collapse sidebar" aria-label="Collapse sidebar">
           ${icon('sidebar', 15)}
         </button>
-        <span class="only-expanded" style="margin-left:auto;color:var(--faint);font-size:9.5px;padding-right:6px" title="${esc(account?.email || '')}">local · v1</span>
+        <span class="only-expanded" style="margin-left:auto;color:var(--faint);font-size:9.5px;padding-right:6px" title="${esc(account?.email || '')}">${window.claudeArchive?.isDesktop ? 'desktop' : 'local'} · ${esc(appVer)}</span>
       </div>
     </div>`;
   side.querySelector('#theme-toggle').onclick = () => {
@@ -98,21 +111,40 @@ export function applyCollapsed() {
   document.getElementById('app').classList.toggle('nav-collapsed', !!S.collapsed && window.innerWidth > 900);
 }
 
-async function openLibraryPicker() {
-  const { openModal } = await import('./ui.js?v=20261114e');
+export async function openLibraryPicker() {
+  const { openModal } = await import('./ui.js?v=20261212a');
   const libs = S.boot?.libraries || [];
+  const fmLabel = isMac ? 'Reveal in Finder' : 'Show in Explorer';
   const rows = libs.map((l) => `
-    <button class="library-item ${l.id === S.libId ? 'current' : ''}" data-lib="${esc(l.id)}" style="width:100%;text-align:left">
-      <span class="li-icon">${icon('archive', 14)}</span>
-      <span class="li-main"><span class="li-name">${esc(l.name)}</span>
-      <span class="li-meta">${fmtNum(l.counts.chats)} conversations · ${fmtNum(l.counts.messages)} messages · imported ${new Date(l.importedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span></span>
-      ${l.id === S.libId ? `<span class="badge green">Current</span>` : icon('right', 13)}
-    </button>`).join('');
+    <div class="library-item ${l.id === S.libId ? 'current' : ''}">
+      <button class="li-select" type="button" data-lib="${esc(l.id)}">
+        <span class="li-icon">${icon('archive', 14)}</span>
+        <span class="li-main">
+          <span class="li-name">${esc(l.name)}</span>
+          <span class="li-meta">${fmtNum(l.counts.chats)} chats · ${fmtNum(l.counts.messages)} msgs${l.diskBytes ? ` · ${fmtBytes(l.diskBytes)}` : ''}</span>
+        </span>
+      </button>
+      <span class="li-actions">
+        ${l.id === S.libId ? `<span class="badge green">Current</span>` : `<button class="btn small" type="button" data-lib="${esc(l.id)}">Open</button>`}
+        <button class="icon-btn" type="button" data-reveal="${esc(l.id)}" title="${fmLabel}">${icon('folder', 14)}</button>
+        <button class="icon-btn" type="button" data-delete="${esc(l.id)}" title="Delete archive">${icon('trash', 14)}</button>
+      </span>
+    </div>`).join('');
   const { body, close } = openModal({
-    title: 'Libraries',
-    sub: 'Each library is an independent, indexed Claude export.',
-    bodyHTML: `<div class="library-list">${rows || '<div class="empty"><p>No libraries yet.</p></div>'}</div>`,
-    footer: [{ label: 'Import another export', kind: 'primary', onClick: () => navigate('/import') }],
+    title: 'Archives',
+    sub: libs.length > 1 ? 'Switch archives, open their folder on disk, or search across all of them in Search.' : 'Each archive is an independent, indexed Claude export.',
+    bodyHTML: `<div class="library-list">${rows || '<div class="empty"><p>No archives yet.</p></div>'}</div>`,
+    footer: [
+      {
+        label: `${icon('folder', 13)} ${isMac ? 'Open in Finder' : 'Open folder'}`,
+        kind: 'ghost',
+        onClick: async () => {
+          try { await revealLibrary({ root: true }); } catch (err) { toast(err.message, 'error'); }
+          return false;
+        },
+      },
+      { label: `${icon('plus', 13)} Import archive`, kind: 'primary', onClick: () => navigate('/import') },
+    ],
   });
   body?.querySelectorAll('[data-lib]').forEach((b) => {
     b.onclick = () => {
@@ -120,17 +152,53 @@ async function openLibraryPicker() {
       if (b.dataset.lib !== S.libId) switchLibrary(b.dataset.lib);
     };
   });
+  body?.querySelectorAll('[data-reveal]').forEach((b) => {
+    b.onclick = async () => {
+      try { await revealLibrary({ id: b.dataset.reveal }); } catch (err) { toast(err.message, 'error'); }
+    };
+  });
+  body?.querySelectorAll('[data-delete]').forEach((b) => {
+    b.onclick = async () => {
+      const id = b.dataset.delete;
+      const l = libs.find((x) => x.id === id);
+      close();
+      const sizeBit = l?.diskBytes ? ` (${fmtBytes(l.diskBytes)})` : '';
+      const ok = await confirmModal({
+        title: `Delete “${l?.name || id}”?`,
+        message: `This permanently deletes the indexed copy and files${sizeBit} from Claude Archive's library folder.`,
+        confirmLabel: 'Delete archive', danger: true,
+      });
+      if (!ok) return;
+      try {
+        const res = await deleteLibrary(id);
+        S.boot = res.bootstrap;
+        toast(`Deleted ${l?.name || 'archive'}`);
+        window.dispatchEvent(new Event('ca:reload'));
+      } catch (err) { toast(err.message, 'error'); }
+    };
+  });
 }
 
-export async function switchLibrary(id) {
+export async function switchLibrary(id, { targetHash = null } = {}) {
   try {
     S.boot = await bootstrap();
     await loadLibrary(id);
     renderSidebar();
     renderTopbar(parseRoute());
     renderSelectionBar();
-    navigate('/');
-    toast(`Loaded ${S.meta?.library?.name || 'library'}`);
+    if (targetHash) {
+      location.hash = targetHash;
+    } else {
+      const seg = parseRoute().segments;
+      const stayable = ['', 'chats', 'search', 'projects', 'artifacts', 'memories', 'account', 'import'];
+      const top = seg[0] || '';
+      if (stayable.includes(top) && seg.length <= 1) {
+        await renderRoute();
+      } else {
+        navigate(`/${top}`);
+      }
+    }
+    toast(`Switched to ${S.meta?.library?.name || 'archive'}`);
   } catch (err) {
     toast(err.message, 'error');
   }
@@ -150,14 +218,14 @@ export function renderTopbar(route = parseRoute()) {
     <button class="icon-btn mobile-menu" id="mobile-menu" aria-label="Menu">${icon('menu', 18)}</button>
     <button class="icon-btn" id="top-collapse" title="Toggle sidebar">${icon('sidebar', 16)}</button>
     <div class="crumbs">
-      <span class="crumb">${esc(S.meta?.library?.name || 'Archive')}</span>
+      <button class="crumb crumb-btn" id="crumb-archive" type="button" title="Switch archive">${esc(S.meta?.library?.name || 'Archive')} ${icon('down', 11)}</button>
       <span class="sep">/</span>
       <span class="current crumb">${esc(current)}</span>
     </div>
     <span class="spacer"></span>
     <form class="global-search" id="global-search">
       ${icon('search', 14)}
-      <input type="search" name="q" placeholder="Search archive…" value="${esc(q)}" autocomplete="off" spellcheck="false" aria-label="Search">
+      <input type="search" name="q" placeholder="${(S.boot?.libraries?.length || 0) > 1 ? 'Search all archives…' : 'Search archive…'}" value="${esc(q)}" autocomplete="off" spellcheck="false" aria-label="Search">
       <span class="kbd">${isMac ? '⌘K' : 'Ctrl K'}</span>
     </form>
     <button class="icon-btn" id="palette-btn" title="Command palette (${modKey}+K)">${icon('command', 16)}</button>
@@ -167,13 +235,15 @@ export function renderTopbar(route = parseRoute()) {
   bar.querySelector('#top-collapse').onclick = () => {
     S.collapsed = !S.collapsed; persistCollapsed(); applyCollapsed(); renderSelectionBar();
   };
+  bar.querySelector('#crumb-archive').onclick = openLibraryPicker;
   bar.querySelector('#palette-btn').onclick = openPalette;
   bar.querySelector('#top-theme').onclick = () => { setTheme(S.theme === 'dark' ? 'light' : 'dark'); renderSidebar(); renderTopbar(); };
   bar.querySelector('#top-import').onclick = () => navigate('/import');
   bar.querySelector('#global-search').onsubmit = (e) => {
     e.preventDefault();
     const value = bar.querySelector('input[name=q]').value.trim();
-    navigate(`/search${value ? `?q=${encodeURIComponent(value)}` : ''}`);
+    const multi = (S.boot?.libraries?.length || 0) > 1;
+    navigate(`/search${value ? `?q=${encodeURIComponent(value)}${multi ? '&libs=all' : ''}` : ''}`);
   };
   bar.querySelector('input[name=q]').onkeydown = (e) => {
     if (e.key === 'Escape') { e.target.value = ''; e.target.blur(); }
@@ -186,6 +256,10 @@ export async function renderRoute() {
   const route = parseRoute();
   S.currentRoute = route;
   if (!S.boot) return;
+  const routeLib = route.query.get('lib');
+  if (routeLib && routeLib !== S.libId && S.boot.libraries?.some((l) => l.id === routeLib)) {
+    await loadLibrary(routeLib);
+  }
   if (!S.libId && route.path !== '/import') {
     if (location.hash !== '#/import') { location.replace('#/import'); return; }
   }
@@ -230,6 +304,9 @@ export async function renderRoute() {
 }
 
 async function init() {
+  if (window.claudeArchive?.isDesktop) {
+    document.documentElement.dataset.desktop = window.claudeArchive.platform || 'desktop';
+  }
   setTheme(S.theme);
   applyCollapsed();
   try {
@@ -278,6 +355,16 @@ window.addEventListener('keydown', (e) => {
     const f = document.querySelector('#chat-filter');
     if (f) { e.preventDefault(); f.focus(); f.select(); }
   }
+});
+
+window.claudeArchive?.onMenuAction?.((action) => {
+  if (action === 'import') navigate('/import');
+  else if (action === 'switch-archive') openLibraryPicker();
+  else if (action === 'search') navigate('/search');
+  else if (action === 'palette') openPalette();
+  else if (action === 'toggle-theme') { setTheme(S.theme === 'dark' ? 'light' : 'dark'); renderSidebar(); renderTopbar(); }
+  else if (action === 'toggle-sidebar') { S.collapsed = !S.collapsed; persistCollapsed(); applyCollapsed(); renderSelectionBar(); }
+  else if (action === 'open-data-dir') revealLibrary({ root: true }).catch((err) => toast(err.message, 'error'));
 });
 
 init();

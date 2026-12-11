@@ -10,60 +10,58 @@ permissions:
   contents: write
 
 jobs:
-  packages:
-    runs-on: ubuntu-latest
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cmd: npm run dist:win
+          - os: macos-latest
+            cmd: npm run dist:mac
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Fetch Node runtimes
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build installer
         env:
-          NODE_VERSION: 24.22.3
-        run: |
-          set -euo pipefail
-          base="https://nodejs.org/dist/v${NODE_VERSION}"
-          curl -fsSLO "${base}/node-v${NODE_VERSION}-win-x64.zip"
-          curl -fsSLO "${base}/node-v${NODE_VERSION}-darwin-arm64.tar.gz"
-          curl -fsSLO "${base}/node-v${NODE_VERSION}-darwin-x64.tar.gz"
-          mkdir -p runtimes
-          unzip -j -o "node-v${NODE_VERSION}-win-x64.zip" "node-v${NODE_VERSION}-win-x64/node.exe" "node-v${NODE_VERSION}-win-x64/LICENSE" -d runtimes/win
-          tar -xzf "node-v${NODE_VERSION}-darwin-arm64.tar.gz" -C runtimes/ --strip-components=1 "node-v${NODE_VERSION}-darwin-arm64/bin/node" "node-v${NODE_VERSION}-darwin-arm64/LICENSE"
-          mv runtimes/bin/node runtimes/node-arm64
-          mv runtimes/LICENSE runtimes/LICENSE-node-arm64
-          tar -xzf "node-v${NODE_VERSION}-darwin-x64.tar.gz" -C runtimes/ --strip-components=1 "node-v${NODE_VERSION}-darwin-x64/bin/node" "node-v${NODE_VERSION}-darwin-x64/LICENSE"
-          mv runtimes/bin/node runtimes/node-x64
-          mv runtimes/LICENSE runtimes/LICENSE-node-x64
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: ${{ matrix.cmd }}
 
-      - name: Build Windows package
-        run: |
-          set -euo pipefail
-          mkdir -p dist pkg-win/runtime
-          cp -R app lib electron server.mjs import.mjs package.json README.md README-WINDOWS.txt README-MACOS.txt LICENSE run.bat "Start Claude Archive.bat" pkg-win/
-          cp runtimes/win/node.exe pkg-win/runtime/node.exe
-          cp runtimes/win/LICENSE pkg-win/runtime/LICENSE
-          (cd pkg-win && zip -qr ../dist/Claude-Archive-Windows-x64.zip .)
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.os }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
 
-      - name: Build macOS package
-        run: |
-          set -euo pipefail
-          mkdir -p pkg-mac/runtime
-          cp -R app lib electron server.mjs import.mjs package.json README.md README-WINDOWS.txt README-MACOS.txt LICENSE run.command "Start Claude Archive.command" run.sh run.bat pkg-mac/
-          cp runtimes/node-arm64 pkg-mac/runtime/node-arm64
-          cp runtimes/node-x64 pkg-mac/runtime/node-x64
-          cp runtimes/LICENSE-node-arm64 pkg-mac/runtime/LICENSE-node-arm64
-          cp runtimes/LICENSE-node-x64 pkg-mac/runtime/LICENSE-node-x64
-          chmod +x pkg-mac/runtime/node-arm64 pkg-mac/runtime/node-x64 \
-            pkg-mac/run.command "pkg-mac/Start Claude Archive.command"
-          (cd pkg-mac && zip -qr ../dist/Claude-Archive-macOS-universal.zip .)
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
 
-      - name: Build source package
-        run: |
-          set -euo pipefail
-          zip -qr dist/Claude-Archive-source.zip app lib electron server.mjs import.mjs \
-            package.json README.md README-WINDOWS.txt README-MACOS.txt run.command "Start Claude Archive.command" \
-            run.sh run.bat LICENSE .gitignore
-
-      - name: Upload release
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.zip
+          files: |
+            artifacts/*.exe
+            artifacts/*.dmg
+            artifacts/*.zip
           generate_release_notes: true

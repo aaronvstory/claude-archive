@@ -1,9 +1,9 @@
-import { S } from '../state.js?v=20261114e';
-import { getProjects } from '../api.js?v=20261114e';
-import { icon } from '../icons.js?v=20261114e';
-import { renderMarkdown, enhanceMarkdown } from '../markdown.js?v=20261114e';
-import { esc, fmtNum, fmtDate, fmtRelative, plural, navigate, fuzzyScore, copyText, downloadBlob, debounce, fmtBytes, plainPreview } from '../util.js?v=20261114e';
-import { toast } from '../ui.js?v=20261114e';
+import { S } from '../state.js?v=20261212a';
+import { getProjects } from '../api.js?v=20261212a';
+import { icon } from '../icons.js?v=20261212a';
+import { renderMarkdown, enhanceMarkdown } from '../markdown.js?v=20261212a';
+import { esc, fmtNum, fmtDate, fmtRelative, plural, navigate, fuzzyScore, copyText, downloadBlob, debounce, fmtBytes, plainPreview } from '../util.js?v=20261212a';
+import { toast } from '../ui.js?v=20261212a';
 
 async function projects() {
   if (!S.projects) S.projects = await getProjects();

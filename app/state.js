@@ -1,4 +1,4 @@
-import { getBootstrap, getIndex, setLibrary } from './api.js?v=20261114e';
+import { getBootstrap, getIndex, setLibrary } from './api.js?v=20261212a';
 
 const LS = {
   theme: 'ca.theme', collapsed: 'ca.collapsed', lib: 'ca.lib',
@@ -93,8 +93,12 @@ export function chatById(id) {
   return S.chatMap.get(id) || null;
 }
 
-export function conversationUrl(id, messageIndex = null) {
-  return `#/chats/${encodeURIComponent(id)}${messageIndex != null ? `?m=${messageIndex}` : ''}`;
+export function conversationUrl(id, messageIndex = null, libId = null) {
+  const qs = new URLSearchParams();
+  if (messageIndex != null) qs.set('m', String(messageIndex));
+  if (libId && libId !== S.libId) qs.set('lib', libId);
+  const tail = qs.toString();
+  return `#/chats/${encodeURIComponent(id)}${tail ? `?${tail}` : ''}`;
 }
 
 export function selectedChats() {

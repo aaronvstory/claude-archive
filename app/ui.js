@@ -1,9 +1,9 @@
-import { S, selectionStats, conversationUrl } from './state.js?v=20261114e';
-import { exportChats, exportText } from './api.js?v=20261114e';
+import { S, selectionStats, conversationUrl } from './state.js?v=20261212a';
+import { exportChats, exportText, exportTextWithMeta, exportEstimate } from './api.js?v=20261212a';
 import {
-  esc, fmtNum, fmtBytes, downloadBlob, copyText, navigate, plural, fmtRelative, fuzzyScore, modKey, isMac,
-} from './util.js?v=20261114e';
-import { icon } from './icons.js?v=20261114e';
+  esc, fmtNum, fmtExact, fmtBytes, downloadBlob, copyText, navigate, plural, fmtRelative, fuzzyScore, modKey, isMac,
+} from './util.js?v=20261212a';
+import { icon } from './icons.js?v=20261212a';
 
 /* ── Toasts ─────────────────────────────────────────────────────── */
 export function toast(message, type = 'ok', ms = 3200) {
@@ -116,16 +116,19 @@ export function renderSelectionBar() {
   bar.querySelector('[data-sel-export]').onclick = () => openExportModal({ ids: [...S.selection] });
 }
 
-export async function copySelection(ids = [...S.selection], { format = 'md', options = {}, label = 'Markdown' } = {}) {
-  if (!ids.length) return;
+export async function copySelection(ids = [...S.selection], { format = 'md', options = {}, label = 'Markdown', items = null } = {}) {
+  const count = items ? items.length : ids.length;
+  if (!count) return;
   try {
-    toast(`Preparing ${plural(ids.length, 'conversation')}…`);
-    const text = await exportText({ ids, format, options, single: ids.length === 1 });
+    toast(`Preparing ${plural(count, 'conversation')}…`);
+    const payload = items ? { items, format, options, single: count === 1 } : { ids, format, options, single: count === 1 };
+    const { text, words, bytes } = await exportTextWithMeta(payload);
     if (!text) throw new Error('Nothing to copy');
     const ok = await copyText(text);
     if (!ok) throw new Error('Clipboard unavailable');
-    const clean = options.tools === false ? ' · no tool calls' : '';
-    toast(`Copied ${plural(ids.length, 'conversation')} as ${label}${clean} (${fmtBytes(text.length)})`);
+    const clean = options.tools === false ? ' · no tools' : '';
+    const sizeBit = words ? `${fmtExact(words)} words · ${fmtBytes(bytes || text.length)}` : fmtBytes(bytes || text.length);
+    toast(`Copied ${plural(count, 'conversation')} as ${label}${clean} (${sizeBit})`);
   } catch (err) {
     toast(err.message, 'error');
   }
@@ -134,21 +137,22 @@ export async function copySelection(ids = [...S.selection], { format = 'md', opt
 let copyMenuClose = null;
 
 /** Small anchored menu for copying in different formats / without tool output. */
-export function openCopyMenu(anchor, ids, { single = false } = {}) {
+export function openCopyMenu(anchor, ids, { single = false, items = null } = {}) {
   copyMenuClose?.();
-  if (!ids.length) return;
+  const count = items ? items.length : ids.length;
+  if (!count) return;
   const menu = document.createElement('div');
   menu.className = 'copy-menu';
-  const items = [
-    { icon: 'copy', title: 'Copy Markdown', sub: 'Everything, including tool calls', format: 'md', options: {} },
-    { icon: 'tool', title: 'Copy Markdown', sub: 'Without tool calls & results', format: 'md', options: { tools: false } },
-    { icon: 'file', title: 'Copy plain text', sub: 'Without tool calls & results', format: 'txt', options: { tools: false } },
-    { icon: 'hash', title: 'Copy JSON', sub: 'Lossless structured data', format: 'json', options: {} },
+  const menuItems = [
+    { key: 'md-full', icon: 'copy', title: 'Copy Markdown', sub: 'Everything, including tool calls', format: 'md', options: {} },
+    { key: 'md-clean', icon: 'tool', title: 'Copy Markdown (no tools)', sub: 'Without tool calls & results', format: 'md', options: { tools: false } },
+    { key: 'txt-clean', icon: 'file', title: 'Copy plain text (no tools)', sub: 'Plain text without tool output', format: 'txt', options: { tools: false } },
+    { key: 'json', icon: 'hash', title: 'Copy JSON', sub: 'Lossless structured data', format: 'json', options: {} },
   ];
-  menu.innerHTML = `<div class="copy-menu-head">${icon('copy', 12)} Copy ${single ? 'conversation' : `${ids.length} conversations`}</div>
-    ${items.map((it, i) => `<button class="copy-menu-item" type="button" data-i="${i}">
+  menu.innerHTML = `<div class="copy-menu-head">${icon('copy', 12)} Copy ${single ? 'conversation' : `${count} conversations`}</div>
+    ${menuItems.map((it, i) => `<button class="copy-menu-item" type="button" data-i="${i}" data-key="${it.key}">
       <span class="cm-icon">${icon(it.icon, 13)}</span>
-      <span class="cm-main"><span class="cm-title">${it.title}</span><span class="cm-sub">${it.sub}</span></span>
+      <span class="cm-main"><span class="cm-title">${it.title}</span><span class="cm-sub" data-cm-sub="${it.key}">${it.sub}</span></span>
     </button>`).join('')}`;
   document.body.appendChild(menu);
   const r = anchor.getBoundingClientRect();
@@ -159,7 +163,28 @@ export function openCopyMenu(anchor, ids, { single = false } = {}) {
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
 
+  const estCtrl = new AbortController();
+  if (count <= 40) {
+    const base = items ? { items, single: count === 1, copy: true } : { ids, single: count === 1, copy: true };
+    Promise.all([
+      exportEstimate({ ...base, format: 'md', options: { thinking: true, tools: true, attachments: true, meta: true } }, estCtrl.signal).catch(() => null),
+      exportEstimate({ ...base, format: 'md', options: { thinking: true, tools: false, attachments: true, meta: true } }, estCtrl.signal).catch(() => null),
+    ]).then(([fullEst, cleanEst]) => {
+      if (!menu.isConnected) return;
+      if (fullEst?.current) {
+        const el = menu.querySelector('[data-cm-sub="md-full"]');
+        if (el) el.textContent = `${fmtExact(fullEst.current.words)} words · ${fmtBytes(fullEst.current.bytes)}`;
+      }
+      if (cleanEst?.current) {
+        const el = menu.querySelector('[data-cm-sub="md-clean"]');
+        const saved = cleanEst.saved?.pct > 0 ? ` (−${cleanEst.saved.pct}%)` : '';
+        if (el) el.textContent = `${fmtExact(cleanEst.current.words)} words · ${fmtBytes(cleanEst.current.bytes)}${saved}`;
+      }
+    });
+  }
+
   const close = () => {
+    estCtrl.abort();
     menu.remove();
     document.removeEventListener('mousedown', onDoc, true);
     document.removeEventListener('keydown', onKey, true);
@@ -173,9 +198,9 @@ export function openCopyMenu(anchor, ids, { single = false } = {}) {
   }, 0);
   menu.querySelectorAll('[data-i]').forEach((b) => {
     b.onclick = () => {
-      const it = items[Number(b.dataset.i)];
+      const it = menuItems[Number(b.dataset.i)];
       close();
-      copySelection(ids, { format: it.format, options: it.options, label: it.format === 'json' ? 'JSON' : it.format === 'txt' ? 'plain text' : 'Markdown' });
+      copySelection(ids, { items, format: it.format, options: it.options, label: it.format === 'json' ? 'JSON' : it.format === 'txt' ? 'plain text' : 'Markdown' });
     };
   });
   copyMenuClose = close;
@@ -190,18 +215,38 @@ const FORMATS = {
   html: { name: 'HTML', sub: 'Self-contained web pages', ext: 'zip' },
 };
 
-export function openExportModal({ ids = [...S.selection], title = null, subtitle = null } = {}) {
-  ids = ids.filter(Boolean);
-  if (!ids.length) { toast('Select at least one conversation first', 'error'); return; }
-  const single = ids.length === 1;
-  const chat = single ? S.chatMap.get(ids[0]) : null;
+const OPT_META = [
+  { key: 'thinking', label: 'Thinking blocks' },
+  { key: 'tools', label: 'Tool calls & results' },
+  { key: 'attachments', label: 'Attachments' },
+  { key: 'meta', label: 'Dates & metadata' },
+];
+
+export function openExportModal({ ids = [...S.selection], items = null, title = null, subtitle = null } = {}) {
+  const hasItems = Array.isArray(items) && items.length > 0;
+  ids = hasItems ? [] : ids.filter(Boolean);
+  const count = hasItems ? items.length : ids.length;
+  if (!count) { toast('Select at least one conversation first', 'error'); return; }
+  const single = count === 1;
+  const chat = single && !hasItems ? S.chatMap.get(ids[0]) : null;
   let format = 'md';
   let busy = false;
+  let estCtrl = null;
+  const estCache = new Map();
 
   const formatCards = Object.entries(FORMATS).map(([k, f]) => `
     <label class="option-card">
       <input type="radio" name="fmt" value="${k}" ${k === 'md' ? 'checked' : ''}>
       <span><span class="oc-title">${f.name}</span><span class="oc-sub">${f.sub}</span></span>
+    </label>`).join('');
+
+  const toggleRows = OPT_META.map((o) => `
+    <label class="toggle-card" data-opt-card="${o.key}">
+      <span class="tc-top">
+        <input type="checkbox" data-opt="${o.key}" checked>
+        <span class="tc-label">${o.label}</span>
+      </span>
+      <span class="tc-delta" data-delta="${o.key}">Measuring…</span>
     </label>`).join('');
 
   const bodyHTML = `
@@ -210,19 +255,27 @@ export function openExportModal({ ids = [...S.selection], title = null, subtitle
     <div class="export-section-title">Include <span class="export-presets">
       <button type="button" class="chip tiny" data-preset="full">Everything</button>
       <button type="button" class="chip tiny" data-preset="clean">No tool calls</button>
+      <button type="button" class="chip tiny" data-preset="text">Messages only</button>
     </span></div>
-    <div class="toggle-grid">
-      <label class="toggle"><input type="checkbox" data-opt="thinking" checked> Thinking blocks</label>
-      <label class="toggle"><input type="checkbox" data-opt="tools" checked> Tool calls & results</label>
-      <label class="toggle"><input type="checkbox" data-opt="attachments" checked> Attachments</label>
-      <label class="toggle"><input type="checkbox" data-opt="meta" checked> Dates & metadata</label>
+    <div class="toggle-grid">${toggleRows}</div>
+    <div class="export-summary" data-summary>
+      <div class="es-row">
+        <span class="es-label">Estimated output</span>
+        <span class="es-metrics" data-metrics>Calculating size…</span>
+      </div>
+      <div class="es-sub" data-summary-sub></div>
     </div>
     <div class="export-hint" data-hint></div>`;
 
+  const reqPayload = (opts) => (hasItems
+    ? { items, format, options: opts, single }
+    : { ids, format, options: opts, single, all: false });
+
   const { body, close } = openModal({
-    title: title || (single ? 'Export conversation' : `Export ${plural(ids.length, 'conversation')}`),
-    sub: subtitle || (single ? esc(chat?.title || '') : `${fmtNum(ids.length)} selected · choose a format and destination`),
+    title: title || (single ? 'Export conversation' : `Export ${plural(count, 'conversation')}`),
+    sub: subtitle || (single ? esc(chat?.title || '') : `${fmtNum(count)} selected · toggle options to see exact word count & file size`),
     bodyHTML,
+    onClose: () => { estCtrl?.abort(); },
     footer: [
       { label: 'Cancel', kind: 'ghost' },
       {
@@ -233,10 +286,10 @@ export function openExportModal({ ids = [...S.selection], title = null, subtitle
           const btn = modal.querySelector('.modal-foot .btn:nth-last-child(2)');
           busy = true; btn.disabled = true; btn.innerHTML = 'Preparing…';
           try {
-            const text = await exportText({ ids, format, options: opts, single });
+            const { text, words, bytes } = await exportTextWithMeta(reqPayload(opts));
             const ok = await copyText(text);
             if (!ok) throw new Error('Clipboard unavailable');
-            toast(`Copied ${plural(ids.length, 'conversation')} · ${fmtBytes(text.length)}`);
+            toast(`Copied ${plural(count, 'conversation')} · ${fmtExact(words)} words · ${fmtBytes(bytes || text.length)}`);
             busy = false;
             return true;
           } catch (err) {
@@ -254,7 +307,7 @@ export function openExportModal({ ids = [...S.selection], title = null, subtitle
           const btn = modal.querySelector('.modal-foot .btn.primary');
           busy = true; btn.disabled = true; btn.innerHTML = 'Preparing…';
           try {
-            const res = await exportChats({ ids, format, options: opts, single, all: false });
+            const res = await exportChats(reqPayload(opts));
             const blob = await res.blob();
             const cd = res.headers.get('content-disposition') || '';
             const m = cd.match(/filename="([^"]+)"/);
@@ -272,24 +325,101 @@ export function openExportModal({ ids = [...S.selection], title = null, subtitle
     ],
     onMount: ({ modal }) => {
       const hint = modal.querySelector('[data-hint]');
+      const metricsEl = modal.querySelector('[data-metrics]');
+      const subEl = modal.querySelector('[data-summary-sub]');
+
+      const renderEstimate = (est, opts, f) => {
+        if (!est) return;
+        const approx = est.sampled ? '~' : '';
+        const tokLabel = est.current.tokens >= 1000
+          ? `~${(est.current.tokens / 1000).toFixed(est.current.tokens >= 10000 ? 0 : 1)}k tokens`
+          : `~${fmtExact(est.current.tokens)} tokens`;
+        const sizeBits = [
+          `<b>${approx}${fmtExact(est.current.words)} words</b>`,
+          `<span>${tokLabel}</span>`,
+          `<span>${approx}${fmtBytes(est.current.bytes)}</span>`,
+        ];
+        if (est.isZip && est.zipBytes) {
+          sizeBits.push(`<span>~${fmtBytes(est.zipBytes)} ZIP</span>`);
+        }
+        metricsEl.innerHTML = sizeBits.join('<span class="es-dot">·</span>');
+
+        if (f === 'json') {
+          subEl.innerHTML = `<span class="es-note">Lossless JSON always includes every field. Toggles above are disabled.</span>`;
+        } else if (est.saved.words > 0 || est.saved.bytes > 0) {
+          subEl.innerHTML = `<span class="badge green">−${est.saved.pct}% smaller</span> <span class="es-note">Saves ${approx}${fmtExact(est.saved.words)} words (${approx}${fmtBytes(est.saved.bytes)}) vs full ${approx}${fmtExact(est.full.words)} words</span>`;
+        } else {
+          subEl.innerHTML = `<span class="es-note">Full output · ${fmtExact(est.messages)} messages across ${plural(est.conversations, 'conversation')}${est.sampled ? ' (sampled)' : ''}</span>`;
+        }
+
+        for (const o of OPT_META) {
+          const d = est.deltas?.[o.key];
+          const el = modal.querySelector(`[data-delta="${o.key}"]`);
+          const card = modal.querySelector(`[data-opt-card="${o.key}"]`);
+          if (!el) continue;
+          const on = f === 'json' ? true : !!opts[o.key];
+          card?.classList.toggle('off', !on && f !== 'json');
+          card?.classList.toggle('disabled', f === 'json');
+          if (!d || (d.words === 0 && d.bytes === 0)) {
+            el.textContent = 'None in selection';
+            el.classList.add('is-zero');
+          } else {
+            el.classList.remove('is-zero');
+            const prefix = f === 'json' ? 'included · ' : on ? '+' : 'excluded · −';
+            el.textContent = `${prefix}${approx}${fmtExact(d.words)} words · ${approx}${fmtBytes(d.bytes)}`;
+          }
+        }
+      };
+
+      const refreshEstimate = async () => {
+        const f = modal.querySelector('input[name=fmt]:checked')?.value || 'md';
+        const opts = readOpts(modal);
+        const key = `${f}:${opts.thinking ? 1 : 0}${opts.tools ? 1 : 0}${opts.attachments ? 1 : 0}${opts.meta ? 1 : 0}`;
+        if (estCache.has(key)) {
+          renderEstimate(estCache.get(key), opts, f);
+          return;
+        }
+        estCtrl?.abort();
+        estCtrl = new AbortController();
+        metricsEl.textContent = 'Calculating size…';
+        try {
+          const est = await exportEstimate(reqPayload(opts), estCtrl.signal);
+          estCache.set(key, est);
+          if (modal.isConnected) renderEstimate(est, opts, f);
+        } catch (err) {
+          if (err.name === 'AbortError') return;
+          if (modal.isConnected) metricsEl.textContent = 'Size unavailable';
+        }
+      };
+
       const update = () => {
         const f = modal.querySelector('input[name=fmt]:checked')?.value || 'md';
         hint.textContent = f === 'json'
-          ? (ids.length > 1 ? 'One JSON file containing every selected conversation, with all data intact.' : 'A complete, lossless JSON object for this conversation.')
+          ? (count > 1 ? 'One JSON file containing every selected conversation, with all data intact.' : 'A complete, lossless JSON object for this conversation.')
           : f === 'html'
-            ? (ids.length > 1 ? 'A ZIP of self-contained HTML pages.' : 'A single self-contained HTML page with embedded styles.')
-            : ids.length > 1 ? `A ZIP of ${ids.length} ${f === 'md' ? 'Markdown' : 'text'} files plus a manifest.` : `A single ${f === 'md' ? 'Markdown' : 'plain-text'} file.`;
-        modal.querySelectorAll('.toggle input').forEach((el) => { el.disabled = f === 'json'; });
+            ? (count > 1 ? 'A ZIP of self-contained HTML pages.' : 'A single self-contained HTML page with embedded styles.')
+            : count > 1 ? `A ZIP of ${count} ${f === 'md' ? 'Markdown' : 'text'} files plus a manifest.` : `A single ${f === 'md' ? 'Markdown' : 'plain-text'} file.`;
+        modal.querySelectorAll('.toggle-card input').forEach((el) => { el.disabled = f === 'json'; });
+        refreshEstimate();
       };
+
       modal.querySelectorAll('input[name=fmt]').forEach((el) => el.addEventListener('change', () => { format = el.value; update(); }));
       const setPreset = (kind) => {
         modal.querySelectorAll('[data-opt]').forEach((el) => { el.checked = true; });
         if (kind === 'clean') modal.querySelector('[data-opt=tools]').checked = false;
+        if (kind === 'text') {
+          modal.querySelector('[data-opt=tools]').checked = false;
+          modal.querySelector('[data-opt=thinking]').checked = false;
+          modal.querySelector('[data-opt=attachments]').checked = false;
+          modal.querySelector('[data-opt=meta]').checked = false;
+        }
         modal.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('active', b.dataset.preset === kind));
+        refreshEstimate();
       };
       modal.querySelectorAll('[data-preset]').forEach((b) => { b.onclick = () => setPreset(b.dataset.preset); });
       modal.querySelectorAll('[data-opt]').forEach((el) => el.addEventListener('change', () => {
         modal.querySelectorAll('[data-preset]').forEach((b) => b.classList.remove('active'));
+        refreshEstimate();
       }));
       setPreset('full');
       update();
@@ -355,30 +485,45 @@ export function openPalette() {
 
   function section(title) { return `<div class="palette-section">${title}</div>`; }
 
+  const allLibs = S.boot?.libraries || [];
+  const multiLib = allLibs.length > 1;
+  const archiveActions = multiLib ? allLibs.filter((l) => l.id !== S.libId).map((l) => ({
+    title: `Switch to ${l.name}`,
+    sub: `${fmtNum(l.counts.chats)} conversations · ${fmtNum(l.counts.messages)} messages`,
+    icon: 'archive',
+    kind: 'action',
+    run: () => window.dispatchEvent(new CustomEvent('ca:library', { detail: l.id })),
+  })) : [];
+
   function render() {
     const q = input.value.trim();
+    const seen = new Set();
+    let local = [];
     if (!q) {
-      items = actions.map((a) => ({ ...a, kind: 'action' }));
       const recent = S.chats.slice(0, 5).map((c) => ({
         title: c.title, sub: `${fmtRelative(c.updated)} · ${plural(c.msgs, 'message')}`, icon: 'chats',
         kind: 'chat', run: () => navigate(conversationUrl(c.id)),
       }));
-      items = [...recent, ...items];
-      list.innerHTML = section('Recent') + items.slice(0, 5).map(itemHTML).join('')
-        + section('Actions') + items.slice(5).map(itemHTML).join('');
+      const act = actions.map((a) => ({ ...a, kind: 'action' }));
+      items = [...recent, ...archiveActions, ...act];
+      list.innerHTML = section('Recent') + recent.map(itemHTML).join('')
+        + (archiveActions.length ? section('Switch archive') + archiveActions.map(itemHTML).join('') : '')
+        + section('Actions') + act.map(itemHTML).join('');
     } else {
-      const seen = new Set();
-      const local = S.chats.map((c) => ({ c, s: fuzzyScore(q, `${c.title} ${c.preview}`) }))
+      local = S.chats.map((c) => ({ c, s: fuzzyScore(q, `${c.title} ${c.preview}`) }))
         .filter((x) => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 6)
         .map(({ c }) => {
-          seen.add(c.id);
+          seen.add(`${S.libId}:${c.id}`);
           return { title: c.title, sub: `${fmtRelative(c.updated)} · ${plural(c.msgs, 'message')}`, icon: 'chats', kind: 'chat', run: () => navigate(conversationUrl(c.id)) };
         });
-      items = [...local, ...actions.filter((a) => fuzzyScore(q, `${a.title} ${a.sub}`) > 0)
-        .map((a) => ({ ...a, kind: 'action' }))];
+      const matchedActions = [...archiveActions, ...actions.map((a) => ({ ...a, kind: 'action' }))]
+        .filter((a) => fuzzyScore(q, `${a.title} ${a.sub}`) > 0);
+      items = [...local, ...matchedActions];
       items.push({
-        title: `Search everything for “${q}”`, sub: 'Full archive · messages, projects, memories, artifacts',
-        icon: 'search', kind: 'search', run: () => navigate(`/search?q=${encodeURIComponent(q)}`),
+        title: multiLib ? `Search all ${allLibs.length} archives for “${q}”` : `Search everything for “${q}”`,
+        sub: multiLib ? allLibs.map((l) => l.name).join(' + ') : 'Full archive · messages, projects, memories, artifacts',
+        icon: 'search', kind: 'search',
+        run: () => navigate(`/search?q=${encodeURIComponent(q)}${multiLib ? '&libs=all' : ''}`),
       });
       if (active >= items.length) active = Math.max(0, items.length - 1);
       list.innerHTML = (local.length ? section('Conversations') + local.map(itemHTML).join('') : '')
@@ -391,19 +536,22 @@ export function openPalette() {
       const seq = ++searchSeq;
       searchTimer = setTimeout(async () => {
         try {
-          const { search } = await import('./api.js?v=20261114e');
-          const res = await search({ q, type: 'conversations', limit: 120 });
+          const { search } = await import('./api.js?v=20261212a');
+          const res = await search({ q, type: 'conversations', limit: 120, ...(multiLib ? { libs: 'all' } : {}) });
           if (seq !== searchSeq || !backdrop.isConnected) return;
-          const extra = res.groups.filter((g) => g.type === 'chat' && !seen.has(g.id)).slice(0, 4).map((g) => ({
-            title: g.title, sub: `Match in conversation · ${plural(g.chat?.msgs || 0, 'message')}`, icon: 'search',
-            kind: 'chat', run: () => navigate(conversationUrl(g.id, matchIndex(g))),
+          const extra = res.groups.filter((g) => g.type === 'chat' && !seen.has(`${g.libId || S.libId}:${g.id}`)).slice(0, 5).map((g) => ({
+            title: g.title,
+            sub: `${multiLib && g.libName ? `${g.libName} · ` : ''}${plural(g.chat?.msgs || 0, 'message')}`,
+            icon: 'search',
+            kind: 'chat',
+            run: () => navigate(conversationUrl(g.id, matchIndex(g), g.libId)),
           }));
           if (extra.length) {
-            items = [...items];
             const base = items.filter((x) => x.kind !== 'search');
-            items = [...base, ...extra, items.find((x) => x.kind === 'search')];
+            const searchItem = items.find((x) => x.kind === 'search');
+            items = [...base, ...extra, ...(searchItem ? [searchItem] : [])];
             list.innerHTML = (local.length ? section('Conversations') + local.map(itemHTML).join('') : '')
-              + section('More matches') + extra.map(itemHTML).join('')
+              + section(multiLib ? 'Matches across archives' : 'More matches') + extra.map(itemHTML).join('')
               + section('Go to') + items.filter((x) => x.kind !== 'chat').map(itemHTML).join('');
             updateActive();
           }

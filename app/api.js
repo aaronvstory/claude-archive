@@ -48,9 +48,29 @@ export async function exportChats(body) {
   return res;
 }
 
+export async function exportEstimate(body, signal) {
+  const res = await fetch(withLib('/api/export/estimate'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+  });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { msg = (await res.json()).error || msg; } catch {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
 export async function exportText(body) {
   const res = await exportChats({ ...body, copy: true });
   return res.text();
+}
+
+export async function exportTextWithMeta(body) {
+  const res = await exportChats({ ...body, copy: true });
+  const text = await res.text();
+  const words = Number(res.headers.get('x-word-count') || 0);
+  const bytes = Number(res.headers.get('x-content-length') || text.length);
+  return { text, words, bytes };
 }
 
 export async function deleteLibrary(id) {
@@ -61,9 +81,18 @@ export async function deleteLibrary(id) {
   return res.json();
 }
 
-export async function startScan(path, name) {
+export async function revealLibrary(opts = {}) {
+  const res = await fetch('/api/libraries/reveal', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(opts),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not open folder');
+  return res.json();
+}
+
+export async function startScan(pathOrPaths, name) {
+  const payload = Array.isArray(pathOrPaths) ? { paths: pathOrPaths, name } : { path: pathOrPaths, name };
   const res = await fetch('/api/import/scan', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, name }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not start import');
   return res.json();
