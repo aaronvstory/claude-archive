@@ -257,7 +257,7 @@ test('desktop icon assets exist and have valid PNG/ICO headers', () => {
 
   const ico = fs.readFileSync(path.resolve('build/icon.ico'));
   assert.equal(ico.readUInt16LE(0), 0);
-    assert.equal(ico.readUInt16LE(2), 1);
+  assert.equal(ico.readUInt16LE(2), 1);
   assert.ok(ico.readUInt16LE(4) >= 6, 'ICO should embed 6 resolution frames');
 });
 
@@ -281,6 +281,7 @@ test('portable storage resolution, ExFAT-safe SQLite journal mode, and runtime d
       isStorageReachable('/Volumes/definitely-not-mounted-vol-xyz/Claude Archive', 'darwin'),
       false,
     );
+    assert.equal(isStorageReachable(extData, process.platform, { writable: true }), true);
 
     // Default fallback
     assert.equal(resolveDataDir({ isPackaged: true, appParentDir: appParent, userDataDir: userData }).dir, path.resolve(userData));

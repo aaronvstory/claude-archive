@@ -181,31 +181,38 @@ async function resolveInitialDataDir() {
     activeDataDir = resolved.dir;
     return activeDataDir;
   }
-  const choice = dialog.showMessageBoxSync({
-    type: 'warning',
-    title: 'Claude Archive',
-    message: 'Archive storage folder is not available',
-    detail: `Could not reach:\n${resolved.dir}\n\nConnect the external drive and reopen Claude Archive, or choose another folder.`,
-    buttons: ['Quit', 'Choose Folder…', 'Use Local Default'],
-    defaultId: 0,
-    cancelId: 0,
-  });
-  if (choice === 1) {
-    const picked = await dialog.showOpenDialog({
-      title: 'Choose Archive Storage Folder',
-      properties: ['openDirectory', 'createDirectory'],
+  while (true) {
+    const choice = dialog.showMessageBoxSync({
+      type: 'warning',
+      title: 'Claude Archive',
+      message: 'Archive storage folder is not available',
+      detail: `Could not reach:\n${resolved.dir}\n\nConnect the external drive and reopen Claude Archive, or choose another folder.`,
+      buttons: ['Quit', 'Choose Folder…', 'Use Local Default'],
+      defaultId: 0,
+      cancelId: 0,
     });
-    if (!picked.canceled && picked.filePaths[0]) {
-      activeDataDir = persistStorageChoice(picked.filePaths[0]);
+    if (choice === 1) {
+      const picked = await dialog.showOpenDialog({
+        title: 'Choose Archive Storage Folder',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (!picked.canceled && picked.filePaths[0]) {
+        const chosen = normalizeDataDir(picked.filePaths[0]);
+        if (!isStorageReachable(chosen, process.platform, { writable: true })) {
+          dialog.showErrorBox('Claude Archive', `Cannot write to ${chosen}`);
+          continue;
+        }
+        activeDataDir = persistStorageChoice(chosen);
+        return activeDataDir;
+      }
+      continue;
+    }
+    if (choice === 2) {
+      activeDataDir = userDataDir;
       return activeDataDir;
     }
     return null;
   }
-  if (choice === 2) {
-    activeDataDir = userDataDir;
-    return activeDataDir;
-  }
-  return null;
 }
 
 async function changeStorageFolder() {
@@ -217,13 +224,19 @@ async function changeStorageFolder() {
   });
   if (picked.canceled || !picked.filePaths[0]) return;
   const chosen = normalizeDataDir(picked.filePaths[0]);
-  if (!isStorageReachable(chosen)) {
+  if (!isStorageReachable(chosen, process.platform, { writable: true })) {
     dialog.showErrorBox('Claude Archive', `Cannot write to ${chosen}`);
     return;
   }
+  const prevDir = activeDataDir;
   try {
     configurePathsFn({ dataDir: chosen });
-    activeDataDir = persistStorageChoice(chosen);
+    try {
+      activeDataDir = persistStorageChoice(chosen);
+    } catch (persistErr) {
+      if (prevDir) configurePathsFn({ dataDir: prevDir });
+      throw persistErr;
+    }
     if (win && !win.isDestroyed() && serverUrl) await win.loadURL(serverUrl);
   } catch (err) {
     dialog.showErrorBox('Claude Archive', err.message || String(err));
