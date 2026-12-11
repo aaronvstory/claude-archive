@@ -3,9 +3,20 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
+import { DatabaseSync } from 'node:sqlite';
 import { buildLibrary, listLibraries, setLibrariesDir } from '../lib/importer.mjs';
 import { countWords, estimateExport } from '../lib/export.mjs';
-import { startServer, closeAllLibraries } from '../server.mjs';
+import { startServer, configurePaths, closeAllLibraries } from '../server.mjs';
+
+const require = createRequire(import.meta.url);
+const {
+  getAppParentDir,
+  normalizeDataDir,
+  resolveDataDir,
+  isStorageReachable,
+  saveDataDirConfig,
+} = require('../lib/storage.cjs');
 
 function makeFixtureExport(dir, { accountName, convs }) {
   fs.mkdirSync(dir, { recursive: true });
@@ -246,6 +257,82 @@ test('desktop icon assets exist and have valid PNG/ICO headers', () => {
 
   const ico = fs.readFileSync(path.resolve('build/icon.ico'));
   assert.equal(ico.readUInt16LE(0), 0);
-  assert.equal(ico.readUInt16LE(2), 1);
+    assert.equal(ico.readUInt16LE(2), 1);
   assert.ok(ico.readUInt16LE(4) >= 6, 'ICO should embed 6 resolution frames');
+});
+
+test('portable storage resolution, ExFAT-safe SQLite journal mode, and runtime dataDir switching', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ca-portable-'));
+  const appParent = path.join(tmpRoot, 'external-app');
+  const userData = path.join(tmpRoot, 'user-data');
+  const extData = path.join(tmpRoot, 'ext-storage');
+  const exportDir = path.join(tmpRoot, 'raw-export');
+  fs.mkdirSync(appParent, { recursive: true });
+  fs.mkdirSync(userData, { recursive: true });
+
+  try {
+    // 1. Storage path normalization & resolution precedence
+    assert.equal(normalizeDataDir(path.join(extData, 'libraries')), path.resolve(extData));
+    assert.equal(
+      getAppParentDir({ isPackaged: true, platform: 'darwin', exePath: '/Volumes/T7code/Claude Archive/Claude Archive.app/Contents/MacOS/Claude Archive', devRoot: '/tmp' }),
+      '/Volumes/T7code/Claude Archive',
+    );
+    assert.equal(
+      isStorageReachable('/Volumes/definitely-not-mounted-vol-xyz/Claude Archive', 'darwin'),
+      false,
+    );
+
+    // Default fallback
+    assert.equal(resolveDataDir({ isPackaged: true, appParentDir: appParent, userDataDir: userData }).dir, path.resolve(userData));
+
+    // User config overrides default
+    saveDataDirConfig(path.join(userData, 'config.json'), path.join(extData, 'libraries'));
+    assert.equal(resolveDataDir({ isPackaged: true, appParentDir: appParent, userDataDir: userData }).dir, path.resolve(extData));
+
+    // Sibling libraries/ next to packaged app overrides user config
+    fs.mkdirSync(path.join(appParent, 'libraries'), { recursive: true });
+    assert.equal(resolveDataDir({ isPackaged: true, appParentDir: appParent, userDataDir: userData }).source, 'portable-sibling');
+
+    // Sibling claude-archive.json overrides sibling libraries/
+    saveDataDirConfig(path.join(appParent, 'claude-archive.json'), extData);
+    const fromPortable = resolveDataDir({ isPackaged: true, appParentDir: appParent, userDataDir: userData });
+    assert.equal(fromPortable.source, 'portable-config');
+    assert.equal(fromPortable.dir, path.resolve(extData));
+
+    // Env var overrides everything
+    const fromEnv = resolveDataDir({ envDataDir: userData, isPackaged: true, appParentDir: appParent, userDataDir: userData });
+    assert.equal(fromEnv.source, 'env');
+    assert.equal(fromEnv.dir, path.resolve(userData));
+
+    // 2. Newly built library uses DELETE journal mode (no WAL/SHM sidecars for ExFAT safety)
+    makeFixtureExport(exportDir, { accountName: 'Portable', convs: [CONV_B] });
+    setLibrariesDir(path.join(userData, 'libraries'));
+    const built = await buildLibrary({ sources: [exportDir], name: 'Portable' });
+    const builtHdr = fs.readFileSync(path.join(built.dir, 'index.db')).subarray(0, 20);
+    assert.equal(builtHdr[18], 1, 'built index.db must not stay in WAL mode');
+    assert.equal(builtHdr[19], 1, 'built index.db must not stay in WAL mode');
+    assert.equal(fs.existsSync(path.join(built.dir, 'index.db-wal')), false);
+
+    // 3. Copying an older WAL-mode library checkpoints and converts it to DELETE mode
+    const walDb = new DatabaseSync(path.join(built.dir, 'index.db'));
+    walDb.exec('PRAGMA journal_mode = WAL;');
+    walDb.close();
+    const walHdr = fs.readFileSync(path.join(built.dir, 'index.db')).subarray(0, 20);
+    assert.equal(walHdr[18], 2, 'fixture index.db should be in WAL mode before copy');
+
+    setLibrariesDir(path.join(extData, 'libraries'));
+    const copied = await buildLibrary({ sources: [built.dir], name: 'Portable Copy' });
+    const copiedHdr = fs.readFileSync(path.join(copied.dir, 'index.db')).subarray(0, 20);
+    assert.equal(copiedHdr[18], 1, 'copied index.db must be converted out of WAL mode');
+    assert.equal(copiedHdr[19], 1, 'copied index.db must be converted out of WAL mode');
+
+    // 4. Runtime configurePaths hot-switches dataDir cleanly
+    configurePaths({ dataDir: userData });
+    assert.equal(listLibraries().map((l) => l.library.id).includes(built.id), true);
+    configurePaths({ dataDir: extData });
+    assert.equal(listLibraries().map((l) => l.library.id).includes(copied.id), true);
+  } finally {
+    closeAllLibraries();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });

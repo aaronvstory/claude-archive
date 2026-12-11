@@ -2,6 +2,13 @@ const { app, BrowserWindow, Menu, shell, dialog, ipcMain, screen } = require('el
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const {
+  getAppParentDir,
+  normalizeDataDir,
+  resolveDataDir,
+  isStorageReachable,
+  saveDataDirConfig,
+} = require('../lib/storage.cjs');
 
 app.setName('Claude Archive');
 process.env.CLAUDE_ARCHIVE_VERSION = app.getVersion();
@@ -10,6 +17,9 @@ let win = null;
 let serverHandle = null;
 let serverUrl = null;
 let closeAllLibrariesFn = null;
+let configurePathsFn = null;
+let activeDataDir = null;
+let activeStorage = null;
 
 const stateFile = () => path.join(app.getPath('userData'), 'window-state.json');
 
@@ -82,6 +92,7 @@ function buildMenu() {
         { label: 'Switch Archive…', accelerator: 'CmdOrCtrl+Shift+A', click: () => sendMenu('switch-archive') },
         { type: 'separator' },
         { label: revealLabel, click: () => sendMenu('open-data-dir') },
+        { label: 'Change Storage Folder…', click: () => { changeStorageFolder(); } },
         { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit' },
       ],
@@ -130,11 +141,102 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function getPortableParent() {
+  return getAppParentDir({
+    isPackaged: app.isPackaged,
+    platform: process.platform,
+    exePath: app.getPath('exe'),
+    devRoot: path.join(__dirname, '..'),
+  });
+}
+
+function persistStorageChoice(chosenDir) {
+  const normalized = normalizeDataDir(chosenDir);
+  const portableTarget = activeStorage?.source === 'portable-config' || activeStorage?.source === 'portable-sibling'
+    ? activeStorage.configFile
+    : null;
+  if (portableTarget) {
+    try {
+      saveDataDirConfig(portableTarget, normalized);
+      activeStorage = { dir: normalized, source: 'portable-config', configFile: portableTarget };
+      return normalized;
+    } catch {}
+  }
+  const userConfig = path.join(app.getPath('userData'), 'config.json');
+  saveDataDirConfig(userConfig, normalized);
+  activeStorage = { dir: normalized, source: 'user-config', configFile: userConfig };
+  return normalized;
+}
+
+async function resolveInitialDataDir() {
+  const userDataDir = app.getPath('userData');
+  const resolved = resolveDataDir({
+    envDataDir: process.env.CLAUDE_ARCHIVE_DATA_DIR || '',
+    isPackaged: app.isPackaged,
+    appParentDir: getPortableParent(),
+    userDataDir,
+  });
+  activeStorage = resolved;
+  if (isStorageReachable(resolved.dir)) {
+    activeDataDir = resolved.dir;
+    return activeDataDir;
+  }
+  const choice = dialog.showMessageBoxSync({
+    type: 'warning',
+    title: 'Claude Archive',
+    message: 'Archive storage folder is not available',
+    detail: `Could not reach:\n${resolved.dir}\n\nConnect the external drive and reopen Claude Archive, or choose another folder.`,
+    buttons: ['Quit', 'Choose Folder…', 'Use Local Default'],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  if (choice === 1) {
+    const picked = await dialog.showOpenDialog({
+      title: 'Choose Archive Storage Folder',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (!picked.canceled && picked.filePaths[0]) {
+      activeDataDir = persistStorageChoice(picked.filePaths[0]);
+      return activeDataDir;
+    }
+    return null;
+  }
+  if (choice === 2) {
+    activeDataDir = userDataDir;
+    return activeDataDir;
+  }
+  return null;
+}
+
+async function changeStorageFolder() {
+  if (!configurePathsFn) return;
+  const picked = await dialog.showOpenDialog(win, {
+    title: 'Choose Archive Storage Folder',
+    defaultPath: activeDataDir || app.getPath('userData'),
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (picked.canceled || !picked.filePaths[0]) return;
+  const chosen = normalizeDataDir(picked.filePaths[0]);
+  if (!isStorageReachable(chosen)) {
+    dialog.showErrorBox('Claude Archive', `Cannot write to ${chosen}`);
+    return;
+  }
+  try {
+    configurePathsFn({ dataDir: chosen });
+    activeDataDir = persistStorageChoice(chosen);
+    if (win && !win.isDestroyed() && serverUrl) await win.loadURL(serverUrl);
+  } catch (err) {
+    dialog.showErrorBox('Claude Archive', err.message || String(err));
+  }
+}
+
 async function bootServer() {
+  const dataDir = await resolveInitialDataDir();
+  if (!dataDir) return null;
   const modUrl = pathToFileURL(path.join(__dirname, '..', 'server.mjs')).href;
   const mod = await import(modUrl);
   closeAllLibrariesFn = mod.closeAllLibraries;
-  const dataDir = process.env.CLAUDE_ARCHIVE_DATA_DIR || app.getPath('userData');
+  configurePathsFn = mod.configurePaths;
   const res = await mod.startServer({
     port: Number(process.env.PORT || 4173),
     host: '127.0.0.1',
@@ -221,7 +323,7 @@ function registerIpc() {
   });
   ipcMain.handle('shell:open-data-dir', async (event) => {
     assertLocalSender(event);
-    const dataDir = process.env.CLAUDE_ARCHIVE_DATA_DIR || app.getPath('userData');
+    const dataDir = activeDataDir || process.env.CLAUDE_ARCHIVE_DATA_DIR || app.getPath('userData');
     const libsDir = path.join(dataDir, 'libraries');
     fs.mkdirSync(libsDir, { recursive: true });
     await shell.openPath(libsDir);
@@ -250,6 +352,7 @@ if (!gotLock) {
       buildMenu();
       registerIpc();
       const url = await bootServer();
+      if (!url) { app.quit(); return; }
       await createWindow(url);
     } catch (err) {
       dialog.showErrorBox('Claude Archive', err.message || String(err));
