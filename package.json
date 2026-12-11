@@ -13,15 +13,15 @@
     "import": "node import.mjs",
     "test": "node --test test/*.test.mjs",
     "dist": "electron-builder",
-    "dist:win": "electron-builder --win nsis",
-    "dist:mac": "electron-builder --mac dmg zip"
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac"
   },
   "devDependencies": {
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0"
   },
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.13"
   },
   "build": {
     "appId": "com.aaronvstory.claudearchive",

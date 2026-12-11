@@ -17,7 +17,7 @@ npm start
 
 ### Build installable packages
 
-Requirements: Node.js 22.5+ and npm.
+Requirements: Node.js 22.13+ and npm.
 
 - **Windows installer (`.exe` NSIS):**
   ```bash

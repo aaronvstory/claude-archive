@@ -177,6 +177,42 @@ test('multi-archive search, export size estimator, copy-import, and reveal/delet
     });
     assert.equal(revBad.status, 400);
 
+    // Reject dot-only IDs and cross-origin / non-JSON CSRF attempts
+    const delDot = await fetch(`${srv.url}api/libraries/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: '..' }),
+    });
+    assert.equal(delDot.status, 400);
+
+    const csrfRes = await fetch(`${srv.url}api/libraries/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+      body: JSON.stringify({ id: libA.id }),
+    });
+    assert.equal(csrfRes.status, 403);
+
+    const formCsrf = await fetch(`${srv.url}api/libraries/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ id: libA.id }),
+    });
+    assert.equal(formCsrf.status, 415);
+
+    // CJK word count + sampled estimate scaling
+    assert.equal(countWords('你好世界 hello world'), 6);
+    const scaledEst = estimateExport({
+      entries: [{ index: { id: 'c1', msgs: 2 }, chat: { id: 'c1', title: 'T', messages: [{ role: 'user', blocks: [{ type: 'text', text: 'one two three four five' }] }] } }],
+      totalCount: 200,
+      totalMessages: 400,
+      format: 'md',
+      mode: 'zip',
+    });
+    assert.equal(scaledEst.sampled, true);
+    assert.equal(scaledEst.conversations, 200);
+    assert.equal(scaledEst.messages, 400);
+    assert.ok(scaledEst.current.words >= 1000, 'sampled estimate should scale up');
+
     // 4. Copy-import an already-built library folder into a fresh dataDir
     const dataDir2 = path.join(tmpRoot, 'appdata-2');
     setLibrariesDir(path.join(dataDir2, 'libraries'));

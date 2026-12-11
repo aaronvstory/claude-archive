@@ -34,14 +34,23 @@ function loadWindowState() {
   }
 }
 
+let saveStateTimer = null;
 function saveWindowState(targetWin) {
   if (!targetWin || targetWin.isDestroyed()) return;
   try {
     const maximized = targetWin.isMaximized();
     const bounds = maximized ? targetWin.getNormalBounds() : targetWin.getBounds();
-    fs.mkdirSync(path.dirname(stateFile()), { recursive: true });
-    fs.writeFileSync(stateFile(), JSON.stringify({ ...bounds, maximized }));
+    const file = stateFile();
+    const tmp = `${file}.tmp`;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify({ ...bounds, maximized }));
+    fs.renameSync(tmp, file);
   } catch {}
+}
+
+function scheduleSaveWindowState(targetWin) {
+  clearTimeout(saveStateTimer);
+  saveStateTimer = setTimeout(() => saveWindowState(targetWin), 400);
 }
 
 function sendMenu(action) {
@@ -158,6 +167,7 @@ async function createWindow(url) {
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: [`--ca-version=${app.getVersion()}`],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -165,10 +175,15 @@ async function createWindow(url) {
   });
   if (st.maximized) win.maximize();
   win.once('ready-to-show', () => win?.show());
-  win.on('resize', () => saveWindowState(win));
-  win.on('move', () => saveWindowState(win));
-  win.on('close', () => saveWindowState(win));
+  win.on('resize', () => scheduleSaveWindowState(win));
+  win.on('move', () => scheduleSaveWindowState(win));
+  win.on('close', () => { clearTimeout(saveStateTimer); saveWindowState(win); });
   win.on('closed', () => { win = null; });
+  win.webContents.on('will-navigate', (event, target) => {
+    if (serverUrl && target.startsWith(serverUrl)) return;
+    event.preventDefault();
+    if (/^https?:/.test(target)) shell.openExternal(target);
+  });
   win.webContents.setWindowOpenHandler(({ url: target }) => {
     if (/^https?:/.test(target)) shell.openExternal(target);
     return { action: 'deny' };
@@ -176,8 +191,16 @@ async function createWindow(url) {
   await win.loadURL(url);
 }
 
+function assertLocalSender(event) {
+  const url = event?.senderFrame?.url || '';
+  if (!serverUrl || !url.startsWith(serverUrl)) {
+    throw new Error('Blocked IPC from untrusted origin');
+  }
+}
+
 function registerIpc() {
-  ipcMain.handle('dialog:pick-files', async () => {
+  ipcMain.handle('dialog:pick-files', async (event) => {
+    assertLocalSender(event);
     const res = await dialog.showOpenDialog(win, {
       title: 'Choose Claude Export Files',
       properties: ['openFile', 'multiSelections'],
@@ -188,14 +211,16 @@ function registerIpc() {
     });
     return res.canceled ? [] : res.filePaths;
   });
-  ipcMain.handle('dialog:pick-folder', async () => {
+  ipcMain.handle('dialog:pick-folder', async (event) => {
+    assertLocalSender(event);
     const res = await dialog.showOpenDialog(win, {
       title: 'Choose Export or Library Folder',
       properties: ['openDirectory'],
     });
     return res.canceled ? null : (res.filePaths[0] || null);
   });
-  ipcMain.handle('shell:open-data-dir', async () => {
+  ipcMain.handle('shell:open-data-dir', async (event) => {
+    assertLocalSender(event);
     const dataDir = process.env.CLAUDE_ARCHIVE_DATA_DIR || app.getPath('userData');
     const libsDir = path.join(dataDir, 'libraries');
     fs.mkdirSync(libsDir, { recursive: true });

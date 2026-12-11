@@ -271,6 +271,7 @@ export async function renderSearch(ctx) {
   if (multiLib) {
     view.querySelector('[data-scope="all"]')?.addEventListener('click', () => {
       selectedLibs = new Set(allLibs.map((l) => l.id));
+      pickedChats.clear();
       saveScope('all');
       syncScopeButtons();
       syncUrl();
@@ -287,6 +288,7 @@ export async function renderSearch(ctx) {
         } else {
           selectedLibs.add(id);
         }
+        pickedChats.clear();
         saveScope(libsParamValue());
         syncScopeButtons();
         syncUrl();

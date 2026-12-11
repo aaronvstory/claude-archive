@@ -1,9 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+const verArg = process.argv.find((a) => a.startsWith('--ca-version='));
+const appVersion = verArg ? verArg.slice('--ca-version='.length) : '2.0.0';
+
 contextBridge.exposeInMainWorld('claudeArchive', {
   isDesktop: true,
   platform: process.platform,
-  version: process.env.CLAUDE_ARCHIVE_VERSION || '2.0.0',
+  version: appVersion,
   pickFiles: () => ipcRenderer.invoke('dialog:pick-files'),
   pickFolder: () => ipcRenderer.invoke('dialog:pick-folder'),
   openDataDir: () => ipcRenderer.invoke('shell:open-data-dir'),

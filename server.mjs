@@ -84,9 +84,10 @@ const MIME = {
 };
 const encoder = new TextEncoder();
 
+const VALID_LIB_ID = /^[a-z0-9][a-z0-9._-]*$/i;
 const libCache = new Map();
 function openLibrary(id) {
-  if (!id || !/^[a-z0-9._-]+$/i.test(id)) throw Object.assign(new Error('Bad library id'), { status: 400 });
+  if (!id || !VALID_LIB_ID.test(id) || id.includes('..')) throw Object.assign(new Error('Bad library id'), { status: 400 });
   const dir = path.join(LIBS, id);
   const meta = readJson(path.join(dir, 'meta.json'));
   if (!meta) throw Object.assign(new Error('Library not found'), { status: 404 });
@@ -180,7 +181,23 @@ function readBody(req, limit = 4 * 1024 * 1024) {
   });
 }
 
+function assertSameOriginPost(req) {
+  const origin = req.headers.origin;
+  if (origin) {
+    let parsed;
+    try { parsed = new URL(origin); } catch { throw Object.assign(new Error('Forbidden origin'), { status: 403 }); }
+    if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') {
+      throw Object.assign(new Error('Forbidden origin'), { status: 403 });
+    }
+  }
+  const ct = String(req.headers['content-type'] || '').toLowerCase();
+  if (ct && !ct.includes('application/json')) {
+    throw Object.assign(new Error('Expected application/json'), { status: 415 });
+  }
+}
+
 async function readJsonBody(req) {
+  assertSameOriginPost(req);
   const buf = await readBody(req);
   try { return JSON.parse(buf.toString('utf8') || '{}'); } catch { throw Object.assign(new Error('Invalid JSON'), { status: 400 }); }
 }
@@ -385,13 +402,14 @@ function serveArtifactFile(res, lib, rel) {
   fs.createReadStream(file).pipe(res);
 }
 
-function resolveExportEntries(body, url) {
+function resolveExportEntries(body, url, { maxRead = 5000 } = {}) {
   const defaultLibId = body.lib || url?.searchParams?.get('lib') || listLibraries()[0]?.library?.id;
   if (Array.isArray(body.items) && body.items.length) {
-    const entries = [];
+    const refs = [];
     const seen = new Set();
     let singleIndex = null;
     const libIds = new Set();
+    let totalMessages = 0;
     for (const item of body.items.slice(0, 5000)) {
       if (!item || typeof item.id !== 'string') continue;
       const libId = item.lib || defaultLibId;
@@ -404,29 +422,35 @@ function resolveExportEntries(body, url) {
       if (!c) continue;
       libIds.add(libId);
       singleIndex = index;
-      entries.push({ index: c, chat: readChat(lib.dir, c.file), libName: lib.meta?.library?.name || lib.id });
+      totalMessages += c.msgs || 0;
+      refs.push({ lib, c });
     }
-    return { entries, index: libIds.size === 1 ? singleIndex : null };
+    const entries = refs.slice(0, maxRead).map(({ lib, c }) => ({
+      index: c, chat: readChat(lib.dir, c.file), libName: lib.meta?.library?.name || lib.id,
+    }));
+    return { entries, index: libIds.size === 1 ? singleIndex : null, totalCount: refs.length, totalMessages };
   }
   const lib = openLibrary(defaultLibId);
   const index = getIndex(lib);
   const ids = Array.isArray(body.ids) ? body.ids.filter((x) => typeof x === 'string').slice(0, 5000) : [];
-  if (!ids.length && !body.all) return { entries: [], index, emptyError: true };
+  if (!ids.length && !body.all) return { entries: [], index, totalCount: 0, totalMessages: 0, emptyError: true };
   const selected = ids.length ? index.chats.filter((c) => ids.includes(c.id)) : index.chats;
+  const totalMessages = selected.reduce((n, c) => n + (c.msgs || 0), 0);
   const libName = lib.meta?.library?.name || lib.id;
-  const entries = selected.map((c) => ({ index: c, chat: readChat(lib.dir, c.file), libName }));
-  return { entries, index };
+  const entries = selected.slice(0, maxRead).map((c) => ({ index: c, chat: readChat(lib.dir, c.file), libName }));
+  return { entries, index, totalCount: selected.length, totalMessages };
 }
 
 async function handleExportEstimate(req, res, url) {
   const body = await readJsonBody(req);
-  const { entries, index, emptyError } = resolveExportEntries(body, url);
-  if (emptyError || !entries.length) return sendJson(res, 400, { error: 'No conversations selected' });
   const format = ['md', 'txt', 'json', 'html'].includes(body.format) ? body.format : 'md';
+  const maxRead = format === 'html' ? 30 : 180;
+  const { entries, index, totalCount, totalMessages, emptyError } = resolveExportEntries(body, url, { maxRead });
+  if (emptyError || !entries.length) return sendJson(res, 400, { error: 'No conversations selected' });
   const options = body.options && typeof body.options === 'object' ? body.options : {};
-  const single = !!body.single && entries.length === 1;
+  const single = !!body.single && totalCount === 1;
   const mode = body.copy ? 'copy' : single ? 'single' : 'zip';
-  const est = estimateExport({ entries, index, format, options, mode });
+  const est = estimateExport({ entries, totalCount, totalMessages, index, format, options, mode });
   return sendJson(res, 200, est);
 }
 
@@ -495,8 +519,8 @@ async function route(req, res) {
     if (p === '/api/export' && req.method === 'POST') return await handleExport(req, res, url);
     if (p === '/api/libraries/delete' && req.method === 'POST') {
       const body = await readJsonBody(req);
-      const id = body.id;
-      if (!id) return sendJson(res, 400, { error: 'Missing id' });
+      const id = String(body.id || '');
+      if (!id || !VALID_LIB_ID.test(id) || id.includes('..')) return sendJson(res, 400, { error: 'Bad library id' });
       closeLibrary(id);
       removeLibrary(id);
       return sendJson(res, 200, { ok: true, bootstrap: apiBootstrap(new URL('http://x/api/bootstrap')) });
@@ -510,7 +534,7 @@ async function route(req, res) {
         return sendJson(res, 200, { ok: true, path: baseLibs });
       }
       const id = String(body.id || '');
-      if (!id || !/^[a-z0-9._-]+$/i.test(id)) return sendJson(res, 400, { error: 'Bad library id' });
+      if (!id || !VALID_LIB_ID.test(id) || id.includes('..')) return sendJson(res, 400, { error: 'Bad library id' });
       const target = path.resolve(baseLibs, id);
       if (!target.startsWith(path.resolve(baseLibs) + path.sep) || !fs.existsSync(target)) {
         return sendJson(res, 404, { error: 'Library folder not found' });
