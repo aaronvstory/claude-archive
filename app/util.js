@@ -7,6 +7,11 @@ export function esc(s) {
   }[c]));
 }
 
+export function fmtExact(n) {
+  if (n == null || Number.isNaN(n)) return '—';
+  return Math.round(Number(n)).toLocaleString('en-US');
+}
+
 export function fmtNum(n) {
   if (n == null || Number.isNaN(n)) return '—';
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace('.0', '') + 'M';

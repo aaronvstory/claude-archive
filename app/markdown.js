@@ -1,6 +1,6 @@
-import { marked } from './vendor/marked.esm.js?v=20261114e';
+import { marked } from './vendor/marked.esm.js?v=20261212a';
 import DOMPurify from './vendor/purify.es.mjs';
-import { esc } from './util.js?v=20261114e';
+import { esc } from './util.js?v=20261212a';
 
 let configured = false;
 function configure() {

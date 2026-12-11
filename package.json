@@ -1,21 +1,90 @@
 {
   "name": "claude-archive",
-  "version": "1.0.0",
+  "version": "2.0.0",
+  "author": "Claude Archive",
   "private": true,
   "type": "module",
-  "description": "A polished, local viewer for Claude account exports \u2014 browse, fuzzy-search, read and export conversations, projects, artifacts and memories.",
+  "description": "Local desktop viewer for Claude account exports — browse, search across multiple archives, read, and export with live word-count and size estimates.",
   "main": "electron/main.cjs",
   "scripts": {
     "start": "electron .",
-    "web": "node --experimental-sqlite server.mjs --open",
-    "serve": "node --experimental-sqlite server.mjs",
-    "import": "node --experimental-sqlite import.mjs",
-    "build": "node --experimental-sqlite import.mjs data --name \"Archive\""
+    "web": "node server.mjs --open",
+    "serve": "node server.mjs",
+    "import": "node import.mjs",
+    "test": "node --test test/*.test.mjs",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac"
   },
   "devDependencies": {
-    "electron": "^33.0.0"
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
   },
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.13"
+  },
+  "build": {
+    "appId": "com.aaronvstory.claudearchive",
+    "productName": "Claude Archive",
+    "asar": true,
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "app/**/*",
+      "lib/**/*",
+      "electron/**/*",
+      "build/icon.png",
+      "server.mjs",
+      "import.mjs",
+      "package.json",
+      "LICENSE"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Claude Archive",
+      "artifactName": "Claude-Archive-Setup-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Claude-Archive-${version}-macOS-${arch}.${ext}"
+    }
   }
 }

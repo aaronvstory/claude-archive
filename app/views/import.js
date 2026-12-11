@@ -1,25 +1,29 @@
-import { S, currentLibrary } from '../state.js?v=20261114e';
-import { uploadFile, startImport, startScan, importStatus, deleteLibrary } from '../api.js?v=20261114e';
-import { icon } from '../icons.js?v=20261114e';
-import { esc, fmtNum, fmtBytes, fmtDate, plural, navigate, debounce } from '../util.js?v=20261114e';
-import { openModal, confirmModal, toast } from '../ui.js?v=20261114e';
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+import { S, currentLibrary } from '../state.js?v=20261212a';
+import { uploadFile, startImport, startScan, importStatus, deleteLibrary, revealLibrary } from '../api.js?v=20261212a';
+import { icon } from '../icons.js?v=20261212a';
+import { esc, fmtNum, fmtBytes, fmtDate, plural, isMac } from '../util.js?v=20261212a';
+import { confirmModal, toast } from '../ui.js?v=20261212a';
 
 export async function renderImport(ctx) {
   const { view } = ctx;
   const libs = S.boot?.libraries || [];
   const current = currentLibrary();
   const m = S.meta;
+  const desktop = !!window.claudeArchive?.isDesktop;
+  const fmName = isMac ? 'Finder' : 'File Explorer';
+  const revealVerb = isMac ? 'Reveal in Finder' : 'Show in Explorer';
+  const totalDiskBytes = libs.reduce((n, l) => n + (l.diskBytes || 0), 0);
   let busy = false;
   let pollTimer = null;
 
   view.innerHTML = `<div class="page">
     <div class="page-head">
       <div class="titles">
-        <div class="eyebrow"><span class="rule"></span> Local · portable · offline</div>
-        <h1 class="display">Import & libraries</h1>
-        <p class="page-sub">Load another Claude account export. Drop the manifest and ZIP files together — the app indexes everything locally.</p>
+        <h1 class="display">Import &amp; libraries</h1>
+        <p class="page-sub">Import Claude account exports into your local library folder. Original export files are never modified, so you can delete them after importing.</p>
+      </div>
+      <div class="page-actions">
+        <button class="btn small" id="open-libs-folder">${icon('folder', 13)} Open in ${fmName}</button>
       </div>
     </div>
 
@@ -27,26 +31,27 @@ export async function renderImport(ctx) {
       <div style="display:flex;align-items:center;gap:12px">
         <span class="li-icon" style="width:36px;height:36px;border-radius:9px;background:var(--accent-soft);color:var(--accent-text);display:grid;place-items:center">${icon('archive', 16)}</span>
         <div style="min-width:0;flex:1"><div style="font-size:14px;font-weight:600">${esc(m.library?.name || '')}</div><div style="font-size:10.5px;color:var(--faint);margin-top:2px">${esc(m.library?.id || '')} · imported ${fmtDate(m.importedAt)}${m.exportCreatedAt ? ` · export ${fmtDate(m.exportCreatedAt)}` : ''}</div></div>
+        <button class="btn small ghost" data-reveal="${esc(m.library?.id || '')}" title="${revealVerb}">${icon('folder', 12)} ${revealVerb}</button>
         <a class="btn small" href="#/chats">${icon('chats', 12)} Open</a>
       </div>
       <div class="ic-stats">
-        <span><b>${fmtNum(m.counts.chats)}</b> conversations</span>
-        <span><b>${fmtNum(m.counts.messages)}</b> messages</span>
-        <span><b>${fmtNum(m.counts.projects)}</b> projects</span>
-        <span><b>${fmtNum(m.counts.artifacts)}</b> artifacts</span>
-        <span><b>${fmtNum(m.counts.memories)}</b> memories</span>
-        <span><b>${fmtBytes(m.counts.artifactBytes)}</b> artifact files</span>
+        <span><b>${fmtNum(m.counts.chats)}</b> ${m.counts.chats === 1 ? 'conversation' : 'conversations'}</span>
+        <span><b>${fmtNum(m.counts.messages)}</b> ${m.counts.messages === 1 ? 'message' : 'messages'}</span>
+        <span><b>${fmtNum(m.counts.projects)}</b> ${m.counts.projects === 1 ? 'project' : 'projects'}</span>
+        <span><b>${fmtNum(m.counts.artifacts)}</b> ${m.counts.artifacts === 1 ? 'artifact' : 'artifacts'}</span>
+        <span><b>${fmtNum(m.counts.memories)}</b> ${m.counts.memories === 1 ? 'memory' : 'memories'}</span>
+        <span><b>${fmtBytes(current.diskBytes || m.counts.artifactBytes)}</b> on disk</span>
       </div>
     </div>` : ''}
 
     <div class="import-grid">
       <div class="card" style="padding:20px">
-        <div style="font-size:14px;font-weight:600;margin-bottom:3px">Add an export</div>
-        <div style="color:var(--muted);font-size:11.5px;margin-bottom:16px">Claude → Settings → Export data. Download the manifest and all ZIPs.</div>
+        <div style="font-size:14px;font-weight:600;margin-bottom:3px">Add an archive</div>
+        <div style="color:var(--muted);font-size:11.5px;margin-bottom:16px">Claude → Settings → Export data. Pick the folder, manifest + ZIPs, or an older Claude Archive folder.</div>
         <div class="dropzone" id="dropzone">
           <div class="dz-icon">${icon('upload', 20)}</div>
-          <h3>Drop files here</h3>
-          <p>Manifest, <span class="code-inline">conversations-*.zip</span>, <span class="code-inline">projects-*.zip</span>, <span class="code-inline">frames-*.zip</span>, or individual extracted JSON files.</p>
+          <h3>${desktop ? 'Choose files or drop an export' : 'Drop files here'}</h3>
+          <p>Manifest, <span class="code-inline">conversations-*.zip</span>, extracted folders, or an existing indexed <span class="code-inline">libraries/</span> archive.</p>
           <div class="dz-actions">
             <button class="btn primary small" id="pick-files">${icon('file', 12)} Choose files</button>
             <button class="btn small" id="pick-folder">${icon('folder', 12)} Choose folder</button>
@@ -55,7 +60,7 @@ export async function renderImport(ctx) {
           <input type="file" id="folder-input" webkitdirectory directory multiple hidden>
         </div>
         <div style="margin-top:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <label style="font-size:11px;color:var(--muted)">Library name</label>
+          <label style="font-size:11px;color:var(--muted)" for="import-name">Archive name</label>
           <input class="input" id="import-name" placeholder="Optional — defaults to account name" style="flex:1;min-width:170px">
         </div>
         <div id="upload-list" class="upload-list"></div>
@@ -68,35 +73,38 @@ export async function renderImport(ctx) {
 
       <div>
         <div class="card" style="padding:18px 20px">
-          <div style="font-size:12.5px;font-weight:600">How it works</div>
+          <div style="font-size:12.5px;font-weight:600">Central library storage</div>
           <ul class="hint-list">
-            <li>Files are copied into a local library under <span class="code-inline">libraries/</span>; your original export is untouched.</li>
-            <li>Each library gets its own SQLite full-text index. A 300&nbsp;MB export takes roughly 20–60 seconds.</li>
-            <li>Use the whole set of ZIPs for complete data. A manifest alone only describes the parts.</li>
-            <li>Already extracted? Choose the folder or drop loose <span class="code-inline">conversations.json</span> files.</li>
+            <li>Archives are copied into one self-contained folder so original export ZIPs can be safely deleted afterward.</li>
+            <li>Each archive keeps its own SQLite full-text index. Search can query one archive or all archives together.</li>
+            <li>Every archive below can be opened in ${fmName} or deleted individually.</li>
           </ul>
+          ${S.boot?.librariesDir ? `<div class="storage-path-row">
+            <span class="code-inline storage-path" title="${esc(S.boot.librariesDir)}">${esc(S.boot.librariesDir)}</span>
+          </div>` : ''}
         </div>
         <div class="card" style="padding:16px 18px;margin-top:12px">
-          <div style="font-size:12.5px;font-weight:600;margin-bottom:8px">Import from a server path</div>
-          <div style="color:var(--muted);font-size:11px;line-height:1.55;margin-bottom:10px">For folders already on this machine, skip the upload.</div>
+          <div style="font-size:12.5px;font-weight:600;margin-bottom:8px">Import from a folder path</div>
+          <div style="color:var(--muted);font-size:11px;line-height:1.55;margin-bottom:10px">Paste a local export folder, manifest path, or an existing library folder.</div>
           <div style="display:flex;gap:6px">
-            <input class="input" id="scan-path" placeholder="/Users/you/Downloads/export" style="flex:1;min-width:0">
+            <input class="input" id="scan-path" placeholder="${isMac ? '/path/to/claude-export' : 'B:/claude-export'}" style="flex:1;min-width:0">
             <button class="btn small" id="scan-btn">${icon('terminal', 12)} Import</button>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="section-head"><h2>Libraries</h2><span class="line"></span><span class="more">${plural(libs.length, 'library', 'libraries')}</span></div>
+    <div class="section-head"><h2>Installed archives</h2><span class="line"></span><span class="more">${plural(libs.length, 'archive')}${totalDiskBytes ? ` · ${fmtBytes(totalDiskBytes)} total` : ''}</span></div>
     <div class="library-list" id="library-list">
       ${libs.map((l) => `<div class="library-item ${l.id === S.libId ? 'current' : ''}">
         <span class="li-icon">${icon('archive', 14)}</span>
-        <span class="li-main"><span class="li-name">${esc(l.name)}</span><span class="li-meta">${fmtNum(l.counts.chats)} conversations · ${fmtNum(l.counts.messages)} messages · ${fmtBytes(l.counts.artifactBytes)} artifacts · imported ${fmtDate(l.importedAt)}</span></span>
+        <span class="li-main"><span class="li-name">${esc(l.name)}</span><span class="li-meta">${plural(l.counts.chats, 'conversation')} · ${plural(l.counts.messages, 'message')}${l.diskBytes ? ` · ${fmtBytes(l.diskBytes)}` : ''} · imported ${fmtDate(l.importedAt)}</span></span>
         <span class="li-actions">
           ${l.id === S.libId ? '<span class="badge green">Current</span>' : `<button class="btn small" data-switch="${esc(l.id)}">Open</button>`}
-          <button class="icon-btn" data-delete="${esc(l.id)}" title="Delete library">${icon('trash', 14)}</button>
+          <button class="btn small ghost" data-reveal="${esc(l.id)}" title="${revealVerb}">${icon('folder', 12)} ${fmName}</button>
+          <button class="icon-btn danger-hover" data-delete="${esc(l.id)}" title="Delete archive">${icon('trash', 14)}</button>
         </span>
-      </div>`).join('') || `<div class="empty" style="padding:30px"><div class="empty-icon">${icon('archive', 20)}</div><h3>No library yet</h3><p>Add a Claude export above to get started.</p></div>`}
+      </div>`).join('') || `<div class="empty" style="padding:30px"><div class="empty-icon">${icon('archive', 20)}</div><h3>No archives yet</h3><p>Import a Claude export above to get started.</p></div>`}
     </div>
   </div>`;
 
@@ -193,8 +201,47 @@ export async function renderImport(ctx) {
     tick();
   };
 
-  view.querySelector('#pick-files').onclick = () => fileInput.click();
-  view.querySelector('#pick-folder').onclick = () => folderInput.click();
+  const runScanPaths = async (paths, name) => {
+    if (!paths || !paths.length || busy) return;
+    setBusy(true);
+    uploadList.innerHTML = '';
+    progress.hidden = false;
+    fill.style.background = 'var(--accent)';
+    fill.style.width = '5%';
+    pmsg.textContent = 'Starting local import…';
+    pphase.textContent = `${paths.length} selected`;
+    try {
+      const { id } = await startScan(paths, name);
+      await pollJob(id);
+    } catch (err) {
+      pmsg.textContent = err.message;
+      pphase.textContent = 'Error';
+      fill.style.background = 'var(--red)';
+      toast(err.message, 'error');
+      setBusy(false);
+    }
+  };
+
+  view.querySelector('#open-libs-folder').onclick = async () => {
+    try { await revealLibrary({ root: true }); } catch (err) { toast(err.message, 'error'); }
+  };
+
+  view.querySelector('#pick-files').onclick = async () => {
+    if (desktop && window.claudeArchive.pickFiles) {
+      const paths = await window.claudeArchive.pickFiles();
+      if (paths?.length) runScanPaths(paths, view.querySelector('#import-name').value.trim());
+      return;
+    }
+    fileInput.click();
+  };
+  view.querySelector('#pick-folder').onclick = async () => {
+    if (desktop && window.claudeArchive.pickFolder) {
+      const folder = await window.claudeArchive.pickFolder();
+      if (folder) runScanPaths([folder], view.querySelector('#import-name').value.trim());
+      return;
+    }
+    folderInput.click();
+  };
   fileInput.onchange = () => uploadAndBuild(fileInput.files, view.querySelector('#import-name').value.trim());
   folderInput.onchange = () => uploadAndBuild(folderInput.files, view.querySelector('#import-name').value.trim());
 
@@ -233,36 +280,33 @@ export async function renderImport(ctx) {
   }
 
   view.querySelector('#scan-btn').onclick = async () => {
-    const path = view.querySelector('#scan-path').value.trim();
-    if (!path) return toast('Enter a folder or manifest path', 'error');
-    if (busy) return;
-    setBusy(true);
-    progress.hidden = false;
-    try {
-      const { id } = await startScan(path, view.querySelector('#import-name').value.trim());
-      await pollJob(id);
-    } catch (err) {
-      pmsg.textContent = err.message; pphase.textContent = 'Error';
-      toast(err.message, 'error'); setBusy(false);
-    }
+    const p = view.querySelector('#scan-path').value.trim();
+    if (!p) return toast('Enter a folder or manifest path', 'error');
+    await runScanPaths([p], view.querySelector('#import-name').value.trim());
   };
 
   view.querySelectorAll('[data-switch]').forEach((b) => {
     b.onclick = () => window.dispatchEvent(new CustomEvent('ca:library', { detail: b.dataset.switch }));
   });
+  view.querySelectorAll('[data-reveal]').forEach((b) => {
+    b.onclick = async () => {
+      try { await revealLibrary({ id: b.dataset.reveal }); } catch (err) { toast(err.message, 'error'); }
+    };
+  });
   view.querySelectorAll('[data-delete]').forEach((b) => {
     b.onclick = async () => {
       const l = libs.find((x) => x.id === b.dataset.delete);
+      const sizeBit = l?.diskBytes ? ` (${fmtBytes(l.diskBytes)})` : '';
       const ok = await confirmModal({
-        title: 'Delete library?',
-        message: `This removes the local index and extracted files for <b>${esc(l?.name || b.dataset.delete)}</b>. Your original export is untouched.`,
-        confirmLabel: 'Delete library', danger: true,
+        title: `Delete “${l?.name || b.dataset.delete}”?`,
+        message: `This permanently deletes the indexed library and files${sizeBit} from Claude Archive. Any original export files elsewhere on your computer stay untouched.`,
+        confirmLabel: 'Delete archive', danger: true,
       });
       if (!ok) return;
       try {
         const res = await deleteLibrary(b.dataset.delete);
         S.boot = res.bootstrap;
-        toast('Library deleted');
+        toast(`Deleted ${l?.name || 'archive'}`);
         window.dispatchEvent(new Event('ca:reload'));
       } catch (err) { toast(err.message, 'error'); }
     };

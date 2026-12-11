@@ -1,8 +1,8 @@
-import { S, currentLibrary, conversationUrl } from '../state.js?v=20261114e';
-import { getProjects, getArtifacts } from '../api.js?v=20261114e';
-import { icon } from '../icons.js?v=20261114e';
-import { esc, fmtNum, fmtDate, fmtRelative, fmtBytes, plural, monthLabel, navigate } from '../util.js?v=20261114e';
-import { openModal, openExportModal } from '../ui.js?v=20261114e';
+import { S, currentLibrary, conversationUrl } from '../state.js?v=20261212a';
+import { getProjects, getArtifacts } from '../api.js?v=20261212a';
+import { icon } from '../icons.js?v=20261212a';
+import { esc, fmtNum, fmtDate, fmtRelative, fmtBytes, plural, monthLabel, navigate } from '../util.js?v=20261212a';
+import { openModal, openExportModal } from '../ui.js?v=20261212a';
 
 function statCard(label, value, sub, iconName) {
   return `<div class="stat">

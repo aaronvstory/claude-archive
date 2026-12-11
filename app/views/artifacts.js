@@ -1,9 +1,9 @@
-import { S } from '../state.js?v=20261114e';
-import { getArtifacts, artifactFileUrl } from '../api.js?v=20261114e';
-import { icon } from '../icons.js?v=20261114e';
-import { renderMarkdown, enhanceMarkdown } from '../markdown.js?v=20261114e';
-import { esc, fmtDate, fmtRelative, plural, fuzzyScore, debounce, fmtBytes, copyText, downloadBlob, scrollTop, plainPreview } from '../util.js?v=20261114e';
-import { toast } from '../ui.js?v=20261114e';
+import { S } from '../state.js?v=20261212a';
+import { getArtifacts, artifactFileUrl } from '../api.js?v=20261212a';
+import { icon } from '../icons.js?v=20261212a';
+import { renderMarkdown, enhanceMarkdown } from '../markdown.js?v=20261212a';
+import { esc, fmtDate, fmtRelative, plural, fuzzyScore, debounce, fmtBytes, copyText, downloadBlob, scrollTop, plainPreview } from '../util.js?v=20261212a';
+import { toast } from '../ui.js?v=20261212a';
 
 async function artifacts() {
   if (!S.artifacts) S.artifacts = await getArtifacts();

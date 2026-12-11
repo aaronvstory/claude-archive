@@ -1,12 +1,12 @@
-import { S, filterChats, conversationUrl, toggleSelect, togglePin, persistList, persistReader } from '../state.js?v=20261114e';
-import { getChat } from '../api.js?v=20261114e';
-import { icon } from '../icons.js?v=20261114e';
-import { renderMarkdown, enhanceMarkdown } from '../markdown.js?v=20261114e';
+import { S, filterChats, conversationUrl, toggleSelect, togglePin, persistList, persistReader } from '../state.js?v=20261212a';
+import { getChat } from '../api.js?v=20261212a';
+import { icon } from '../icons.js?v=20261212a';
+import { renderMarkdown, enhanceMarkdown } from '../markdown.js?v=20261212a';
 import {
   esc, fmtNum, fmtDate, fmtDateTime, fmtTime, fmtBytes, fmtRelative, plural, navigate,
   debounce, copyText, rafThrottle, scrollTop, highlight,
-} from '../util.js?v=20261114e';
-import { renderSelectionBar, openExportModal, openCopyMenu, copyConversation, copySelection, toast, openModal } from '../ui.js?v=20261114e';
+} from '../util.js?v=20261212a';
+import { renderSelectionBar, openExportModal, openCopyMenu, copyConversation, copySelection, toast, openModal } from '../ui.js?v=20261212a';
 
 const SORTS = {
   updated: 'Last updated',
