@@ -20,10 +20,20 @@ setLibrariesDir(LIBS);
 
 export function configurePaths({ dataDir = null, onReveal = null } = {}) {
   if (dataDir) {
-    DATA_DIR = path.resolve(dataDir);
-    LIBS = path.join(DATA_DIR, 'libraries');
-    UPLOADS = path.join(DATA_DIR, 'uploads');
-    setLibrariesDir(LIBS);
+    const nextData = path.resolve(dataDir);
+    if (nextData !== DATA_DIR) {
+      if ([...jobs.values()].some((j) => j.status === 'running')) {
+        throw new Error('Finish the active import before changing the storage folder');
+      }
+      closeAllLibraries();
+      diskSizeCache.clear();
+      DATA_DIR = nextData;
+      LIBS = path.join(DATA_DIR, 'libraries');
+      UPLOADS = path.join(DATA_DIR, 'uploads');
+      setLibrariesDir(LIBS);
+      ensureDir(LIBS);
+      ensureDir(UPLOADS);
+    }
   }
   if (typeof onReveal === 'function') revealHandler = onReveal;
 }
